@@ -62,7 +62,7 @@ def getBaudrate(ser, fSize=None, checkModel=None):
             print('MCU code: ' + mcucode.decode('utf-8', errors='ignore'))
             print('Serial: ' + serial.decode('utf-8', errors='ignore'))
             print('Flash size: ' + flashSize.decode('utf-8', errors='ignore'))
-            if fSize and fSize > int(flashSize):
+            if fSize and fSize > int(re.match(rb"[0-9]+", flashSize).group()):
                 print('File too big!')
                 return False
             if checkModel and not checkModel.encode() in model:
