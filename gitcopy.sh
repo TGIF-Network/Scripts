@@ -5,27 +5,33 @@
 # Runs on Pi-Star 4 (dash) and Pi-Star 5 (BusyBox sh).
 #
 #   1. git clone --depth 1 into /home/pi-star/Nextion_Temp
-#   2. copy everything except .git into /home/pi-star/TGIFSpot
-#      (scripts, the TFT, the rest of the package)
-#   3. ColorThemes.ini, profiles.ini, wifiprofiles.ini hold the user's
-#      settings: copied only if TGIFSpot has none, never overwritten.
-#      profiles.ini, wifiprofiles.ini, wpa_supplicant.conf (passwords)
-#      live in TGIFSpot/profiles
+#   2. build a new TGIFSpot that holds exactly the package (everything
+#      except .git, .gitattributes, Scripts/, profiles/), then swap it in;
+#      the old one is kept as /home/pi-star/TGIFSpot.prev
+#   3. the user's files are carried over from the old TGIFSpot, never
+#      overwritten: TGIFSpot/profiles (profiles.ini, profiles2.ini, wifiprofiles.ini,
+#      wpa_supplicant.conf, pspass ... passwords) and ColorThemes.ini
 #   4. the repo tag goes in TGIFSpot/tag.txt for checkfortft.sh
 #   5. TGIFSpot is owned by pi-star (profiles/pspass: root only)
+#   /home/pi-star/Scripts is not touched (Phil installs it separately).
 #   Nothing is written to /etc or /usr/local/etc. No rsync needed.
 #
 # Examples:
 #   ./gitcopy.sh NX4832K035-Original      -> NX4832K035-KDO (Mitch EA7KDO original), silent; Pi-Star 4 only
 #   ./gitcopy.sh NX4832K035 Upgrade       -> NX4832K035-PS45 (our current package; repo must be public), silent
 #   ./gitcopy.sh NX4832K035 EA7KDO FF     -> NX4832K035-KDO, with feedback
-#   ./gitcopy.sh NX4832K035-PS45 FF       -> NX4832K035-PS4 New for Pi5, with feedback
+#   ./gitcopy.sh NX4832K035-PS45 FF       -> NX4832K035-PS45 New for Pi5, with feedback
+#   ./gitcopy.sh NX4832K035PS45 FF        -> same
 #   ./gitcopy.sh NX4832K035-KDO-RD FF     -> NX4832K035-KDO-RD, with feedback
 #
 # Fixed & extended 2026
 # VE3RD  plain sh, one folder (TGIFSpot), Pi-Star 4 and 5   2026-12-06
 # VE3RD  cp instead of rsync (Pi-Star 5), TFT kept until copy ok   2026-12-12
 # VE3RD  Original (NX4832K035-KDO) refused on Pi-Star 5   2026-12-12
+# VE3RD  FF: git may ask for GitHub login (private repo)   2026-12-12
+# VE3RD  TGIFSpot = exactly the package + profiles/ + ColorThemes.ini;
+#        built beside, swapped in, old kept as TGIFSpot.prev   2026-12-12
+# VE3RD  profiles2.ini (passwords) lives in TGIFSpot/profiles   2026-12-12
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -33,9 +39,9 @@ VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
 TEMP_DIR="/home/pi-star/Nextion_Temp"
 SUPPORT_DIR="/home/pi-star/TGIFSpot"
 LOG_FILE="/home/pi-star/gc.log"
-USER_INI="ColorThemes.ini profiles.ini wifiprofiles.ini wpa_supplicant.conf"
+USER_INI="ColorThemes.ini profiles.ini profiles2.ini wifiprofiles.ini wpa_supplicant.conf"
 PRIVATE_DIR="$SUPPORT_DIR/profiles"     # user files with passwords: never copied to GitHub
-PRIVATE_INI="profiles.ini wifiprofiles.ini wpa_supplicant.conf"
+PRIVATE_INI="profiles.ini profiles2.ini wifiprofiles.ini wpa_supplicant.conf"
 
 REPO_BASE="https://github.com/TGIF-Network"
 
@@ -101,7 +107,7 @@ get_repo_url() {
                     echo "${REPO_BASE}/NX4832K035-KDO-RD" ;;
                 *-BETA*)
                     echo "${REPO_BASE}/NX4832K035-PS45" ;;
-                *-PS45*)
+                *PS45*)
                     echo "${REPO_BASE}/NX4832K035-PS45" ;;
                 *)
                     if [ "$3" = "Upgrade" ]; then
@@ -167,7 +173,10 @@ fi
 
 sudo rm -rf "$TEMP_DIR" && log "Cleaned $TEMP_DIR"
 log "Cloning: $repo"
-sudo GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
+# FF (command line): git may ask for a GitHub username and token (private repo).
+# From the screen: never ask, just fail.
+if [ -n "$FEEDBACK" ]; then prompt=1; else prompt=0; fi
+sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --depth 1 "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
 
 [ -f "$TEMP_DIR/$TFT_FILE" ] || error_exit "TFT file missing: $TFT_FILE"
 log "TFT found: $TFT_FILE"
@@ -176,38 +185,46 @@ log "TFT found: $TFT_FILE"
 tag=$(sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" describe --tags --always 2>/dev/null)
 [ -n "$tag" ] || tag="unknown"
 
-sudo mkdir -p "$SUPPORT_DIR"
 sudo chmod +x "$TEMP_DIR"/*.sh 2>/dev/null
 
-# Everything except .git, profiles/ and the user's settings files.
-# Plain cp: Pi-Star 5 has no rsync.
+# The new TGIFSpot is built beside the old one and only swapped in when
+# complete: it holds exactly the package, plus the user's profiles/ and
+# settings files from the old TGIFSpot. Anything else left in the old one
+# (old packages, other models' TFTs) is gone; the old one is kept as .prev.
+NEW="$SUPPORT_DIR.new"
+PREV="$SUPPORT_DIR.prev"
+NEW_PRIV="$NEW/profiles"
+sudo rm -rf "$NEW"
+sudo mkdir -p "$NEW_PRIV" || error_exit "cannot make $NEW"
+
+# The package: everything except .git, .gitattributes, profiles/, Scripts/
+# and the user's settings files. Plain cp: Pi-Star 5 has no rsync.
 for p in "$TEMP_DIR"/* "$TEMP_DIR"/.[!.]*; do
     [ -e "$p" ] || continue
     n="${p##*/}"
-    case "$n" in .git|profiles) continue ;; esac
+    case "$n" in .git|.gitattributes|profiles|Scripts) continue ;; esac
     case " $USER_INI " in *" $n "*) continue ;; esac
-    sudo cp -R "$p" "$SUPPORT_DIR/" || error_exit "copy to $SUPPORT_DIR failed"
+    sudo cp -R "$p" "$NEW/" || { sudo rm -rf "$NEW"; error_exit "copy to $NEW failed"; }
 done
 
-# Old screen files of other models go only after the copy worked
-for t in "$SUPPORT_DIR"/*.tft; do
-    [ -f "$t" ] && [ "${t##*/}" != "$TFT_FILE" ] && sudo rm -f "$t"
-done
-
-sudo mkdir -p "$PRIVATE_DIR"
+# The user's own files from the old TGIFSpot
+if [ -d "$PRIVATE_DIR" ]; then
+    sudo cp -Rp "$PRIVATE_DIR/." "$NEW_PRIV/" || { sudo rm -rf "$NEW"; error_exit "copy of $PRIVATE_DIR failed"; }
+fi
 
 for f in $USER_INI; do
     # files holding passwords live in TGIFSpot/profiles, which is never published
     case " $PRIVATE_INI " in
-        *" $f "*) dst="$PRIVATE_DIR/$f" ;;
-        *)        dst="$SUPPORT_DIR/$f" ;;
+        *" $f "*) dst="$NEW_PRIV/$f" ;;
+        *)        dst="$NEW/$f" ;;
     esac
     if [ -f "$dst" ]; then
-        [ -n "$FEEDBACK" ] && echo "$f already in ${dst%/*} - kept"
-    elif [ "$dst" != "$SUPPORT_DIR/$f" ] && [ -f "$SUPPORT_DIR/$f" ]; then
-        # it used to sit in TGIFSpot itself: move it into profiles
-        sudo mv "$SUPPORT_DIR/$f" "$dst"
-        [ -n "$FEEDBACK" ] && echo "$f moved into $PRIVATE_DIR"
+        [ -n "$FEEDBACK" ] && echo "$f already in TGIFSpot${dst#$NEW} - kept"
+        dst=""
+    elif [ -f "$SUPPORT_DIR/$f" ]; then
+        # the user's copy in the old TGIFSpot itself (password files go into profiles)
+        sudo cp -p "$SUPPORT_DIR/$f" "$dst"
+        [ -n "$FEEDBACK" ] && echo "$f kept from the old TGIFSpot"
     elif [ -f "/etc/$f" ]; then
         # Pi-Star 4 upgrade: bring the user's old settings across (read only)
         sudo cp "/etc/$f" "$dst"
@@ -216,17 +233,22 @@ for f in $USER_INI; do
         sudo cp "$TEMP_DIR/$f" "$dst"
         [ -n "$FEEDBACK" ] && echo "$f installed from the package"
     fi
-    # no copy left in TGIFSpot itself, so publishing TGIFSpot/* can't take it along
-    [ "$dst" != "$SUPPORT_DIR/$f" ] && [ -f "$dst" ] && sudo rm -f "$SUPPORT_DIR/$f"
 done
 
-echo "$tag" | sudo tee "$SUPPORT_DIR/tag.txt" >/dev/null
+echo "$tag" | sudo tee "$NEW/tag.txt" >/dev/null
 
 # TGIFSpot belongs to pi-star (edited there, published from there);
 # pspass stays root only
-sudo chown -R pi-star:pi-star "$SUPPORT_DIR"
-[ -f "$PRIVATE_DIR/pspass" ] && sudo chown root:root "$PRIVATE_DIR/pspass" && sudo chmod 600 "$PRIVATE_DIR/pspass"
-log "Installed in $SUPPORT_DIR, tag $tag"
+sudo chown -R pi-star:pi-star "$NEW"
+[ -f "$NEW_PRIV/pspass" ] && sudo chown root:root "$NEW_PRIV/pspass" && sudo chmod 600 "$NEW_PRIV/pspass"
+
+# Swap: old TGIFSpot -> TGIFSpot.prev (one generation kept), new -> TGIFSpot
+sudo rm -rf "$PREV"
+if [ -d "$SUPPORT_DIR" ]; then
+    sudo mv "$SUPPORT_DIR" "$PREV" || { sudo rm -rf "$NEW"; error_exit "cannot move old $SUPPORT_DIR aside"; }
+fi
+sudo mv "$NEW" "$SUPPORT_DIR" || { sudo mv "$PREV" "$SUPPORT_DIR"; error_exit "cannot install new $SUPPORT_DIR"; }
+log "Installed in $SUPPORT_DIR, tag $tag (previous one: $PREV)"
 
 if [ "${BASE#NX8048}" != "$BASE" ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
     log "Installing NextionDriver v1.27"
