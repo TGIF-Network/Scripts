@@ -1,0 +1,972 @@
+#!/bin/sh
+# DMRGateway-RD-NetLock setup for Pi-Star OS (the Alpine based release).
+#
+# Set up your DMR networks (server, ID, password) on the dashboard first. This
+# script builds the gateway on the hotspot, sets up how you dial each network and
+# which one the lock starts on, and installs it. It never asks for or changes
+# passwords, and does not add or remove networks.
+#
+# The numbering modes and rules follow VE3RD's GWConfig.sh
+# (https://github.com/ve3rd/DMRGateway-6).
+#
+#   sudo sh netlock-setup.sh           the menu
+#
+# Or go straight to one task:
+#   install    ask the questions, build, install
+#   settings   ask the questions, change only settings
+#   rebuild    build and install, keep the settings
+#   reinstall  the same, but use the gateway built last time if nothing changed
+#   restore    put the stock gateway back
+#   sh netlock-setup.sh config DMRGateway.ini MMDVM-Host.ini
+#                                      only ask, and print the new settings
+#
+# Menus use the "dialog" program, added while the script runs and removed again.
+# NL_UI=text asks the same questions as plain text.
+set -eu
+umask 077
+
+TESTED="20261028"                       # stock gateway versions we replace
+REPO="WB3IHY/DMRGateway-RD-NetLock"
+REF="${NL_REF:-network-lock}"
+BIN=/usr/bin/DMRGateway
+INI=/etc/dmrclients/DMRGateway.ini
+HOSTINI=/etc/mmdvmhost/MMDVM-Host.ini
+HOME_DIR=/home/pi-star/netlock           # on /data, survives upgrades
+BUILD_DEPS="build-base mosquitto-dev gpsd-dev nlohmann-json mosquitto-clients"
+
+say()  { printf '%s\n' "$*" >&2; }
+die()  { say ""; say "ERROR: $*"; exit 1; }
+
+ask() {     # ask "question" "default"  -> answer on stdout
+	if [ -n "$2" ]; then printf '%s [%s]: ' "$1" "$2" >&2; else printf '%s: ' "$1" >&2; fi
+	IFS= read -r a || die "no answer (end of input)"
+	[ -n "$a" ] && printf '%s' "$a" || printf '%s' "$2"
+}
+
+yesno() {   # yesno "question" y|n  -> exit status
+	while :; do
+		reply=$(ask "$1 (y/n)" "$2") || exit 1
+		case "$reply" in
+			y|Y|yes) return 0 ;;
+			n|N|no)  return 1 ;;
+		esac
+	done
+}
+
+UI=text
+RAWMARK="Raw mode is on"          # in gateways that have raw mode
+
+stop() { say ""; say "Stopped. Nothing was changed."; exit 1; }
+
+dlg() {     # run dialog; the answer comes out on stdout
+	dialog --clear --no-collapse --backtitle "DMRGateway NetLock setup" "$@" 3>&1 1>&2 2>&3
+}
+
+# ui_menu TITLE TEXT DEFAULT tag label [tag label ...]  -> tag on stdout
+ui_menu() {
+	t=$1 text=$2 d=$3
+	shift 3
+	if [ "$UI" = dialog ]; then
+		dlg --title "$t" --default-item "$d" --menu "$text" 0 0 0 "$@" || stop
+		return 0
+	fi
+	say ""
+	say "== $t =="
+	say "$text"
+	tags=" " i=0
+	for a in "$@"; do
+		if [ $((i % 2)) = 0 ]; then tag=$a; tags="$tags$a "; else say "  $tag  $a"; fi
+		i=$((i + 1))
+	done
+	while :; do
+		a=$(ask "Choice" "$d") || exit 1
+		a=$(printf '%s' "$a" | tr 'a-z' 'A-Z')
+		case "$tags" in *" $a "*) break ;; esac
+		say "  Choose one of:$tags"
+	done
+	printf '%s' "$a"
+}
+
+# ui_input TITLE TEXT DEFAULT  -> answer on stdout
+ui_input() {
+	if [ "$UI" = dialog ]; then
+		dlg --title "$1" --inputbox "$2" 0 0 "$3" || stop
+		return 0
+	fi
+	say ""
+	say "$2"
+	ask "$1" "$3"
+}
+
+# ui_yesno TITLE TEXT y|n  -> exit status
+ui_yesno() {
+	if [ "$UI" = dialog ]; then
+		no=""
+		[ "$3" = n ] && no=--defaultno
+		rc=0
+		dlg --title "$1" $no --yesno "$2" 0 0 || rc=$?
+		case "$rc" in 0) return 0 ;; 1) return 1 ;; *) stop ;; esac
+	fi
+	say ""
+	say "$2"
+	yesno "$1" "$3"
+}
+
+ui_show() {     # ui_show TITLE TEXT
+	if [ "$UI" = dialog ]; then
+		dlg --title "$1" --msgbox "$2" 0 0 || true
+	else
+		say ""
+		say "== $1 =="
+		say "$2"
+	fi
+}
+
+# ini_get FILE SECTION KEY -> raw value of the first match
+ini_get() {
+	awk -v s="[$2]" -v k="$3" '
+		{ sub(/\r$/, "") }
+		/^\[/ { on = ($0 == s) }
+		on && index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }
+	' "$1"
+}
+
+# The enabled DMR networks, one section number a line, in file order. Numbers
+# from 70 up are the dashboard's own cross-mode links.
+networks() {
+	awk '
+		function out() { if (n != "" && n < 70 && on) print n }
+		{ sub(/\r$/, "") }
+		/^\[/ { out(); n = ""; on = 0
+			if ($0 ~ /^\[DMR Network [0-9]+\]$/) { n = $3; sub(/\]/, "", n); n += 0 } }
+		/^Enabled=1/ { on = 1 }
+		END { out() }
+	' "$1"
+}
+
+# The dialing prefix a network's rules use now, as "mode prefix".
+current_prefix() {
+	awk -v s="[DMR Network $2]" '
+		{ sub(/\r$/, "") }
+		/^\[/ { on = ($0 == s) }
+		on && /^TGRewrite[0-9]*=2,1[1-6]000001,2,1,/ { split($0, a, ","); print 8, substr(a[2], 2, 1); exit }
+		on && /^TGRewrite[0-9]*=2,[1-9]000001,2,1,/  { split($0, a, ","); print 7, substr(a[2], 1, 1); exit }
+	' "$1"
+}
+
+# Does a network take plain numbers now (raw mode)?
+is_raw() {
+	awk -v s="[DMR Network $2]" '
+		{ sub(/\r$/, "") }
+		/^\[/ { on = ($0 == s) }
+		on && /^TGRewrite[0-9]*=2,1,2,1,999999$/ { f = 1 }
+		END { exit !f }
+	' "$1"
+}
+
+# The usual prefix for a well known server.
+usual_prefix() {
+	case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+		*brandmeister*) echo 1 ;;
+		*dmrplus*|*ipsc2*|209.226.17.178) echo 2 ;;
+		*tgif*) echo 4 ;;
+		*mnet*) echo 5 ;;
+	esac
+}
+
+# A starting name for a network that has none, from its server address.
+suggest_name() {
+	case "$1" in
+		*brandmeister*) echo BrandMeister ;;
+		*tgif*) echo TGIF_Network ;;
+		*mnet*) echo MNet ;;
+		*) echo "Network_$2" ;;
+	esac
+}
+
+# The rules for one network: mode, prefix, section number, whether it is the
+# raw one (1/0), whether any network is raw (1/0).
+rules() {
+	if [ "$4" = 1 ]; then
+		# Raw: plain numbers, not translated, in place of a prefix
+		printf 'TGRewrite0=2,1,2,1,999999\n'
+		if [ "$1" = 8 ]; then
+			printf 'TGRewrite1=2,1000001,2,1000001,5599999\n'
+			printf 'PCRewrite0=2,1,2,1,9999999\n'
+		else
+			printf 'PCRewrite0=2,1,2,1,999999\n'    # longer numbers are prefixes here
+		fi
+	elif [ "$1" = 8 ]; then
+		printf 'TGRewrite0=2,1%s000001,2,1,999999\n' "$2"
+		printf 'TGRewrite1=2,1000001,2,1000001,5599999\n'
+		printf 'PCRewrite0=2,1%s000001,2,1,999999\n' "$2"
+		if [ "$3" = 1 ] && [ "$5" = 0 ]; then
+			printf 'PCRewrite1=2,1,2,1,9999999\n'      # the main network takes other private calls
+		fi
+	else
+		printf 'TGRewrite0=2,%s000001,2,1,999999\n' "$2"
+		printf 'PCRewrite0=2,%s000001,2,1,999999\n' "$2"
+	fi
+}
+
+# The catch-all lines a network still lacks. Every network lets private calls in
+# (parrot replies); the main one also takes what no prefix claims.
+passalls() {    # ini section
+	want="PassAllPC=2"
+	[ "$2" = 1 ] && want="PassAllTG=2 PassAllPC=2"
+	for line in $want; do
+		awk -v s="[DMR Network $2]" -v l="$line" '
+			{ sub(/\r$/, "") } /^\[/ { on = ($0 == s) } on && $0 == l { f = 1 }
+			END { exit !f }' "$1" || printf '%s\n' "$line"
+	done
+}
+
+# Rules as the choices on the dashboard's DMR Policy page.
+as_choices() {
+	awk -F'[=,]' '
+		/^(TG|PC)Rewrite/ {
+			what = ($1 ~ /^TG/) ? "Talkgroups to a network" : "Private calls to a network"
+			printf "  %s: %d to %d, ", what, $3, $3 + $6 - 1
+			if ($3 == $5) print "the same numbers"; else printf "renumbered from %d\n", $5
+		}
+		/^PassAllPC=/ { print "  Catch-all: private calls" }
+		/^PassAllTG=/ { print "  Catch-all: talkgroups" }
+	'
+}
+
+mode_text() {
+	case "$1" in
+		8) echo "8 digit" ;;
+		7) echo "7 digit" ;;
+		R) echo "Raw" ;;
+	esac
+}
+
+# configure OLD_INI HOST_INI NEW_INI
+# Leaves a summary in $WORK/summary, and in $WORK/enter the rules to type in
+# when the user chose to do that.
+configure() {
+	ini=$1 host=$2 out=$3
+	call=$(ini_get "$host" General Callsign)
+	[ -n "$call" ] || die "no Callsign in $host: finish the dashboard setup first"
+	nets=$(networks "$ini")
+	[ -n "$nets" ] || die "no DMR network is enabled: set up your networks on the dashboard first"
+
+	defmode=8
+	for n in $nets; do
+		case "$(current_prefix "$ini" "$n")" in "7 "*) defmode=7 ;; esac
+	done
+	[ "$(ini_get "$ini" General RawMode)" = 1 ] && defmode=R
+
+	mode=$(ui_menu "Numbering mode" "How do you want to reach a network?
+8 digit: 14031665 = TG 31665 on network 4. Takes 7 digit talkgroups.
+7 digit: 4031665 = TG 31665 on network 4. No 7 digit talkgroups.
+Raw: key 9004 once, then plain numbers such as 31665." "$defmode" \
+		8 "8 digit" 7 "7 digit" R "Raw") || exit 1
+	max=6
+
+	writer=1
+	if [ "$mode" != R ]; then
+		writer=$(ui_menu "Rewrite rules" "Rewrite rules turn the number you key into a network and a talkgroup.
+Who should set them up?" 1 \
+			1 "Write them for me (recommended)" \
+			2 "I'll enter them in DMR Policy; show me what to type") || exit 1
+	fi
+
+	if [ "$mode" = R ]; then
+		word=selector
+		intro="Give each network a selector digit, 1 to 6. Digit 4 means you key 9004 to
+lock that network. Its rewrite rules are removed: raw mode needs none.
+Answer - to leave a network as it is, with no selector."
+	else
+		word=prefix
+		intro="Give each network a number, 1 to 6: it starts what you key for it.
+Answer - to leave a network as it is."
+		[ "$writer" = 1 ] && intro="$intro
+Its rewrite rules are replaced; catch-all (PassAll) lines are kept."
+	fi
+
+	: > "$WORK/choices"          # section number|prefix|name
+	used=" " note=""
+	for n in $nets; do
+		sec="DMR Network $n"
+		name=$(ini_get "$ini" "$sec" Name)
+		addr=$(ini_get "$ini" "$sec" Address)
+		cur=$(current_prefix "$ini" "$n")
+		def=${cur#* }
+		# Raw mode keeps the digits in Select1-6
+		for d in 1 2 3 4 5 6; do
+			[ -n "$name" ] && [ "$(ini_get "$ini" General "Select$d")" = "$name" ] && def=$d
+		done
+		[ -n "$def" ] || def=$(usual_prefix "$addr")
+		# A raw network has no prefix in its rules: still offer it one
+		if [ -z "$def" ] && is_raw "$ini" "$n"; then
+			for d in 1 2 3 4 5 6; do case "$used" in *" $d "*) ;; *) def=$d; break ;; esac; done
+		fi
+		case "$def" in [1-6]) ;; *) def=- ;; esac
+		case "$used" in *" $def "*) def=- ;; esac
+
+		while :; do
+			p=$(ui_input "The $word for ${name:-$addr}" "$intro
+
+Network: ${name:-(no name)}  $addr$note" "$def") || exit 1
+			note=""
+			case "$p" in
+				-) break ;;
+				[1-9]) ;;
+				*) note="
+One digit, or - to leave it alone."; continue ;;
+			esac
+			[ "$p" -le "$max" ] || { note="
+Only 1-$max can be used."; continue; }
+			case "$used" in *" $p "*) note="
+$p is already taken."; continue ;; esac
+			break
+		done
+		if [ "$p" != - ]; then
+			used="$used$p "
+			# The lock finds a network by name, so each one needs a name
+			if [ -z "$name" ]; then
+				name=$(ui_input "Name" "The network at $addr has no name. Name it:" "$(suggest_name "$addr" "$p")") || exit 1
+				name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9_+.-' '_')
+			fi
+		fi
+		printf '%s|%s|%s\n' "$n" "$p" "$name" >> "$WORK/choices"
+	done
+	[ "$used" != " " ] || die "no network was given a $word; nothing to do"
+	[ -z "$(cut -d'|' -f3 "$WORK/choices" | grep . | tr 'A-Z' 'a-z' | sort | uniq -d)" ] ||
+		die "two networks have the same name: rename one on the dashboard or in this setup"
+
+	# Menu entries for the chosen networks: digit, name
+	set --
+	rawdef=0 first=""
+	current=$(ini_get "$ini" General StartNet)
+	startdef=""
+	while IFS='|' read -r n p name; do
+		[ "$p" = - ] && continue
+		set -- "$@" "$p" "$name"
+		is_raw "$ini" "$n" && rawdef=$p
+		[ -n "$first" ] || first=$p
+		[ "$current" = "$name" ] && startdef=$p
+	done < "$WORK/choices"
+	[ "$current" = 0 ] && startdef=0
+	[ -n "$startdef" ] || startdef=$first
+
+	raw=0
+	if [ "$mode" != R ]; then
+		more=""
+		[ "$mode" = 7 ] && more="
+In 7 digit mode this covers private calls of up to 6 digits."
+		raw=$(ui_menu "Raw network" "One network can also take plain numbers, with no prefix: key 31665 and it
+goes there. The others keep their prefixes. Most people choose none.$more" "$rawdef" \
+			0 "None" "$@") || exit 1
+	fi
+	hasraw=0
+	[ "$raw" != 0 ] && hasraw=1
+
+	off="Lock off: all networks are heard"
+	[ "$mode" = R ] && off="None: start released, all networks are heard"
+	start=$(ui_menu "Starting network" "The lock hears one network at a time.
+Which should it be when the hotspot starts?" "$startdef" "$@" 0 "$off") || exit 1
+	startname=0
+	[ "$start" != 0 ] &&
+		startname=$(awk -F'|' -v p="$start" '$2 == p { print $3; exit }' "$WORK/choices")
+
+	# What to write: for each chosen network its rules and any missing name
+	: > "$WORK/enter"
+	: > "$WORK/dial"
+	: > "$WORK/general"
+	[ "$mode" = R ] && echo "RawMode=1" >> "$WORK/general"
+	echo "StartNet=$startname" >> "$WORK/general"
+	while IFS='|' read -r n p name; do
+		if [ "$p" = - ]; then
+			left=${name:-$(ini_get "$ini" "DMR Network $n" Address)}
+			echo "  $left: left as it is" >> "$WORK/dial"
+			if [ "$mode" != R ] && is_raw "$ini" "$n"; then
+				echo "    (it keeps its plain-number rules)" >> "$WORK/dial"
+			fi
+			continue
+		fi
+		israw=0
+		[ "$p" = "$raw" ] && israw=1
+		: > "$WORK/rules.$n"
+		if [ "$mode" = R ]; then
+			echo "Select$p=$name" >> "$WORK/general"
+			[ "$n" = 1 ] && passalls "$ini" "$n" > "$WORK/rules.$n"
+			echo "  $name: key 900$p, then the talkgroup" >> "$WORK/dial"
+		else
+			# PassAll lines first: that is where they stay on the next run
+			{ passalls "$ini" "$n"; rules "$mode" "$p" "$n" "$israw" "$hasraw"; } > "$WORK/want"
+			if [ "$writer" = 1 ]; then
+				cp "$WORK/want" "$WORK/rules.$n"
+			else
+				{ echo "$name"; as_choices < "$WORK/want"; echo; } >> "$WORK/enter"
+			fi
+			if [ "$israw" = 1 ]; then
+				echo "  $name: plain numbers, e.g. 31665" >> "$WORK/dial"
+			elif [ "$mode" = 8 ]; then
+				echo "  $name: 1$p + talkgroup, e.g. 1${p}031665 = TG 31665" >> "$WORK/dial"
+			else
+				echo "  $name: $p + talkgroup, e.g. ${p}031665 = TG 31665" >> "$WORK/dial"
+			fi
+		fi
+		printf '%s\n' "$name" > "$WORK/name.$n"
+	done < "$WORK/choices"
+
+	{
+		echo "Mode: $(mode_text "$mode")"
+		cat "$WORK/dial"
+		if [ "$start" = 0 ]; then echo "At startup: all networks are heard"
+		else echo "At startup: $startname"; fi
+		[ "$mode" = R ] && echo "9000 releases the lock."
+		if [ "$writer" = 2 ]; then
+			echo "Rewrite rules: not touched. You enter them in DMR Policy."
+		fi
+	} > "$WORK/summary"
+
+	# Edit in place: the chosen sections' rules and missing names, and the lock's
+	# lines in [General]
+	KEEP=$([ "$writer" = 2 ] && echo 1 || echo 0) WORK="$WORK" awk '
+		function finish(  f, l) {
+			if (n != "") {
+				if (!named) { f = ENVIRON["WORK"] "/name." n; if ((getline l < f) > 0) print "Name=" l; close(f) }
+				f = ENVIRON["WORK"] "/rules." n
+				while ((getline l < f) > 0) print l
+				close(f)
+				print ""
+				n = ""
+			}
+		}
+		{ sub(/\r$/, "") }
+		/^\[/ {
+			finish()
+			if ($0 ~ /^\[DMR Network [0-9]+\]$/) {
+				x = $3; sub(/\]/, "", x)
+				f = ENVIRON["WORK"] "/rules." (x + 0)
+				if ((getline l < f) >= 0) { n = x + 0; named = 0 }
+				close(f)
+			}
+			print
+			if ($0 == "[General]") {
+				f = ENVIRON["WORK"] "/general"
+				while ((getline l < f) > 0) print l
+				close(f)
+			}
+			next
+		}
+		/^(StartNet|RawMode|Select[1-6])=/ { next }
+		n != "" && ENVIRON["KEEP"] != 1 && /^(TG|PC|Type|Src|Id|TGDyn)Rewrite[0-9]*=/ { next }
+		n != "" && /^$/ { next }
+		n != "" && /^Name=./ { named = 1 }
+		n != "" && /^Name=$/ { next }
+		{ print }
+		END { finish() }
+	' "$ini" > "$out"
+	grep -q '^StartNet=' "$out" || die "no [General] section in $ini"
+}
+
+# The rules to type in, kept where they can be read again.
+show_rules_to_enter() {
+	[ -s "$WORK/enter" ] || return 0
+	text="On the dashboard's DMR Policy page add these, with slot 2 on both sides.
+Remove other rewrite rules for these networks. Rules it calls \"never reached\"
+are still needed.
+
+$(cat "$WORK/enter")"
+	if [ -d "$HOME_DIR" ]; then
+		printf '%s\n' "$text" > "$HOME_DIR/rules-to-enter.txt"
+		text="$text
+
+Saved in $HOME_DIR/rules-to-enter.txt (read it with sudo)."
+	fi
+	say ""
+	say "$text"
+}
+
+# Help, one short screen a topic.
+help_text() {
+	case "$1" in
+		1) echo "THE LOCK
+Only one network is heard at a time, so busy ones cannot talk over each other.
+
+8 DIGIT: key 1, the network's number, then a 6 digit talkgroup.
+  14031665 is TG 31665 on network 4.
+  A 7 digit talkgroup, such as 3100012, goes to the locked network as it is.
+
+7 DIGIT: key the network's number, then a 6 digit talkgroup: 4031665.
+  No 7 digit talkgroups or 7 digit private IDs.
+
+The lock moves to the network you key." ;;
+		2) echo "RAW MODE
+Key 9001 to 9006 to lock a network, then plain talkgroups.
+9000 releases the lock: all networks are heard, and plain numbers go to the
+main network.
+
+9000 to 9006 are never sent to a network while the lock is on.
+
+A busy hotspot cannot hear you while it transmits. If a code does not take,
+wait for a gap and key it again." ;;
+		3) echo "PRIVATE CALLS
+With the lock on, a private call to a plain number goes to the locked network,
+so you can answer someone you hear.
+
+A raw network set up inside 8 or 7 digit mode still takes plain private calls." ;;
+		4) echo "PARROT, 8 digit mode (1 = BrandMeister, 4 = TGIF)
+
+TGIF          group    14009990 or 14031000
+TGIF          private  14009990
+BrandMeister  private  11009990 or 11310997   (not tried on air)
+
+With a network already locked, in raw mode, key the number without a prefix." ;;
+	esac
+}
+
+help_menu() {
+	topic=1
+	while :; do
+		topic=$(ui_menu "Help" "Pick a topic." "$topic" \
+			1 "The lock, 8 and 7 digit dialing" 2 "Raw mode and 9000-9006" \
+			3 "Private calls" 4 "Parrot numbers" B "Back") || return 0
+		[ "$topic" = B ] && return 0
+		ui_show "Help" "$(help_text "$topic")"
+	done
+}
+
+version_of() { "$1" -v 2>/dev/null | awk '/version/ { print $3; exit }'; }
+
+preflight() {
+	[ "$(id -u)" = 0 ] || die "run this with sudo"
+	[ -f /etc/pistar-os-release ] || die "this is not Pi-Star OS"
+	[ -x "$BIN" ] || die "$BIN is missing"
+	have=$(version_of "$BIN")
+	case "$have" in
+		"$TESTED"|"$TESTED-RD") ;;
+		*) die "the installed gateway is version '$have'. This setup has only been tested
+against $TESTED, so nothing was changed. Your hotspot is as it was." ;;
+	esac
+	say "Checking that the gateway is running..."
+	check_running
+}
+
+# The same process a few seconds apart: neither stopped nor restarting over and over.
+check_running() {
+	first=$(pidof DMRGateway || true)
+	[ -n "$first" ] || die "DMRGateway is not running, so nothing was changed.
+This usually means DMR is not set to go through the gateway. Set that up on the
+dashboard, check that you can talk through it, then run this again."
+	sleep 10
+	[ "$(pidof DMRGateway || true)" = "$first" ] || die "DMRGateway stopped or restarted while being checked, so nothing was
+changed. It has to run steadily before it is replaced. Check your DMR settings
+on the dashboard, wait a minute, then run this again."
+}
+
+# Whether a gateway is running now, in words.
+gateway_state() {
+	first=$(pidof DMRGateway || true)
+	sleep 5
+	if [ -n "$first" ] && [ "$(pidof DMRGateway || true)" = "$first" ]; then
+		say "The previous gateway is running again."
+	else
+		say "WARNING: the gateway is NOT running steadily now. Reboot the hotspot, then run:"
+		say "  pidof DMRGateway"
+	fi
+}
+
+# Keep what the gateway said when an install fails, and show the end of it.
+save_failure() {   # $1 = what went wrong
+	log="$HOME_DIR/last-failure.log"
+	{
+		date
+		echo "$1"
+		echo "gateway tried: $(version_of "$BIN")"
+		echo "--- gateway messages ---"
+		cat "$WORK/gw.log"
+	} >"$log"
+	say ""
+	say "$1"
+	if [ -s "$WORK/gw.log" ]; then
+		say "Last messages from the gateway:"
+		tail -15 "$WORK/gw.log" >&2
+	else
+		say "The gateway sent no messages."
+	fi
+	say "Saved to $log (read it with sudo)."
+}
+
+cleanup() {
+	stty echo 2>/dev/null || true
+	if [ "${DEPS_ADDED:-0}" = 1 ]; then
+		say "Removing the temporary packages..."
+		/sbin/apk del .netlock-build >/dev/null 2>&1 || say "Could not remove it; run: sudo apk del .netlock-build"
+	fi
+	[ -n "${WORK:-}" ] && rm -rf "$WORK"
+	if [ "${UI_ADDED:-0}" = 1 ]; then
+		/sbin/apk del .netlock-ui >/dev/null 2>&1 || say "Could not remove dialog; run: sudo apk del .netlock-ui"
+	fi
+	return 0
+}
+
+# Download into $WORK/src.
+fetch_source() {
+	mkdir -p "$WORK/src"
+	if [ -n "${NL_SRC:-}" ]; then      # testing: a source folder instead of GitHub
+		say "Using the source in $NL_SRC..."
+		cp -R "$NL_SRC/." "$WORK/src/" || die "cannot copy $NL_SRC"
+		return 0
+	fi
+	wget -q -O "$WORK/src.tar.gz" "https://codeload.github.com/$REPO/tar.gz/$REF" || die "download failed"
+	tar -xzf "$WORK/src.tar.gz" -C "$WORK/src" --strip-components=1 || die "the download is damaged"
+}
+
+# A checksum of what goes into the program: README or script changes don't count.
+source_id() {
+	( cd "$1" && find . -type f \( -name '*.cpp' -o -name '*.h' -o -name 'Makefile*' \) |
+		sort | xargs sha256sum ) | sha256sum | cut -d' ' -f1
+}
+
+# Version and commit of the stock gateway: the installed one, or the saved one
+# while ours is installed.
+stock_id() {
+	case "$(version_of "$BIN")" in
+		*-RD) f="$HOME_DIR/backup/DMRGateway.stock" ;;
+		*) f=$BIN ;;
+	esac
+	"$f" -v 2>/dev/null | head -n 1 || true
+}
+
+# Note what a build was made from, so reinstall can tell whether it still fits.
+remember_build() {
+	{
+		# as downloaded: the build adds files of its own to $HOME_DIR/src
+		echo "source=$(source_id "$WORK/src")"
+		echo "stock=$(stock_id)"
+		echo "binary=$(sha256sum "$HOME_DIR/src/DMRGateway" | cut -d' ' -f1)"
+	} >"$HOME_DIR/built.stamp"
+}
+
+stamp() { sed -n "s/^$1=//p" "$HOME_DIR/built.stamp"; }
+
+# Why the saved build cannot be used again; prints nothing if it can.
+reuse_problem() {
+	saved="$HOME_DIR/src/DMRGateway"
+	if [ ! -f "$HOME_DIR/built.stamp" ] || [ ! -f "$saved" ]; then
+		echo "there is no recorded earlier build"
+	elif [ "$(stamp source)" != "$(source_id "$WORK/src")" ]; then
+		echo "the gateway source has changed"
+	elif [ -z "$(stock_id)" ] || [ "$(stamp stock)" != "$(stock_id)" ]; then
+		echo "the stock gateway has changed"
+	elif [ "$(stamp binary)" != "$(sha256sum "$saved" | cut -d' ' -f1)" ]; then
+		echo "the saved copy is not the one that was built"
+	elif [ -z "$(version_of "$saved")" ]; then
+		echo "the saved copy no longer starts on this system"
+	fi
+}
+
+# The login check needs mosquitto_sub, which is normally removed with the compiler.
+need_listener() {
+	command -v mosquitto_sub >/dev/null 2>&1 && return 0
+	( umask 022; /sbin/apk update >/dev/null ) || die "cannot reach the package servers"
+	DEPS_ADDED=1
+	( umask 022; /sbin/apk add --virtual .netlock-build mosquitto-clients ) >"$WORK/apk.log" 2>&1 ||
+		{ tail -5 "$WORK/apk.log" >&2; die "a needed package did not install"; }
+}
+
+build() {   # fetch_source comes first
+	say ""
+	say "Installing the compiler (removed again afterwards)..."
+	( umask 022; /sbin/apk update >/dev/null ) || die "cannot reach the package servers"
+	DEPS_ADDED=1
+	( umask 022; /sbin/apk add --virtual .netlock-build $BUILD_DEPS ) >"$WORK/apk.log" 2>&1 ||
+		{ tail -5 "$WORK/apk.log" >&2; die "the compiler did not install"; }
+
+	rm -rf "$HOME_DIR/src" "$HOME_DIR/built.stamp"
+	mkdir -p "$HOME_DIR/src"
+	cp -R "$WORK/src/." "$HOME_DIR/src/"
+
+	jobs=$(nproc)
+	[ "$(awk '/^MemTotal/ { print $2 }' /proc/meminfo)" -lt 600000 ] && jobs=1
+	say "Building (this can take a long time on a Pi Zero or Pi 1)..."
+	started=$(date +%s)
+	( cd "$HOME_DIR/src" && make -j"$jobs" \
+		CFLAGS="-Os -Wall -DUSE_GPSD -DHAVE_LOG_H -std=c++0x -pthread" \
+		LIBS="-lpthread -lgps -lmosquitto" ) >"$HOME_DIR/build.log" 2>&1 ||
+		{ tail -15 "$HOME_DIR/build.log" >&2; die "the build failed; full log: $HOME_DIR/build.log"; }
+	say "Built in $(( $(date +%s) - started )) seconds: $(version_of "$HOME_DIR/src/DMRGateway")"
+	remember_build
+}
+
+# Replace a file in one step so a half copied one is never used.
+put_file() { cp "$1" "$2.new" && chown root:root "$2.new" && chmod "$3" "$2.new" && mv "$2.new" "$2"; }
+
+# The dashboard restarts the gateway by itself when it exits.
+restart_gateway() {
+	old=$(pidof DMRGateway || true)
+	[ -n "$old" ] && kill $old
+	i=0
+	while [ $i -lt 30 ]; do
+		sleep 1
+		new=$(pidof DMRGateway || true)
+		[ -n "$new" ] && [ "$new" != "$old" ] && return 0
+		i=$((i + 1))
+	done
+	return 1
+}
+
+backup() {
+	mkdir -p "$HOME_DIR/backup"
+	case "$(version_of "$BIN")" in
+		*-RD) ;;                                  # ours: keep the saved stock one
+		*) cp "$BIN" "$HOME_DIR/backup/DMRGateway.stock" ;;
+	esac
+	[ -f "$HOME_DIR/backup/DMRGateway.ini.before" ] || cp "$INI" "$HOME_DIR/backup/DMRGateway.ini.before"
+	cp "$INI" "$HOME_DIR/backup/DMRGateway.ini.$(date +%Y%m%d-%H%M%S)"
+}
+
+install_and_check() {   # $1 = new settings file, or "" to keep the current ones
+	check_running           # the build takes a while: look again
+	backup
+	cp "$BIN" "$WORK/previous.bin"
+	cp "$INI" "$WORK/previous.ini"
+	: > "$WORK/gw.log"
+	mosquitto_sub -h 127.0.0.1 -t dmr-gateway/log >"$WORK/gw.log" 2>/dev/null &
+	sub=$!
+	sleep 1                 # let it subscribe before the gateway starts
+
+	if [ "${SETTINGS_ONLY:-0}" = 1 ]; then
+		say "Applying the settings and restarting the gateway..."
+		put_file "$1" "$INI" 644
+	else
+		say "Installing and restarting the gateway..."
+		[ -n "$1" ] && put_file "$1" "$INI" 644
+		put_file "$HOME_DIR/src/DMRGateway" "$BIN" 755
+	fi
+	why=""
+	restart_gateway || why="No new gateway process appeared within 30 seconds."
+	if [ -z "$why" ]; then
+		pid=$(pidof DMRGateway)
+		say "Waiting 40 seconds for the networks to log in..."
+		sleep 40
+		[ "$(pidof DMRGateway || true)" = "$pid" ] ||
+			why="The gateway stopped or restarted within 40 seconds."
+	fi
+	kill $sub 2>/dev/null || true
+
+	if [ -n "$why" ]; then
+		save_failure "$why"
+		put_file "$WORK/previous.bin" "$BIN" 755
+		put_file "$WORK/previous.ini" "$INI" 644
+		restart_gateway || true
+		say ""
+		say "The previous gateway and its settings were put back."
+		gateway_state
+		[ "${SETTINGS_ONLY:-0}" = 1 ] && die "the new settings were not applied."
+		die "the new gateway was not installed."
+	fi
+
+	say ""
+	failed=0
+	for n in $(networks "$INI"); do
+		name=$(ini_get "$INI" "DMR Network $n" Name)
+		[ -n "$name" ] || continue
+		if grep -qF "$name, Logged into the master successfully" "$WORK/gw.log"; then
+			say "  $name: logged in"
+		else
+			say "  $name: NOT logged in - check its address, ID and password"
+			failed=1
+		fi
+	done
+	grep -o 'Network lock is on.*' "$WORK/gw.log" | head -1 >&2 || say "Network lock is off."
+	say ""
+	if [ $failed = 0 ]; then
+		say "Done. The gateway is running."
+	else
+		say "The gateway is running, but not every network logged in."
+	fi
+	say "Do not apply changes on the dashboard before checking they keep these settings."
+}
+
+# New prefixes, raw or start network for the gateway already installed.
+change_settings() {
+	case "$(version_of "$BIN")" in
+		*-RD) ;;
+		*) die "the stock gateway is installed, so nothing was changed.
+Put ours back first:  sudo sh netlock-setup.sh reinstall" ;;
+	esac
+	[ -f "$INI" ] || die "$INI is missing: set up DMR on the dashboard first"
+	configure "$INI" "$HOSTINI" "$WORK/new.ini"
+	if grep -q '^RawMode=1' "$WORK/new.ini" && ! grep -q "$RAWMARK" "$BIN"; then
+		die "the installed gateway is an earlier build without raw mode, so nothing was
+changed. Choose Reinstall first, then come back."
+	fi
+	if cmp -s "$INI" "$WORK/new.ini"; then
+		say ""
+		say "Your answers match the current settings: nothing to change."
+		return 0
+	fi
+	ui_yesno "Apply now?" "$(cat "$WORK/summary")
+
+Apply now? The hotspot drops briefly." y || stop
+	need_listener
+	SETTINGS_ONLY=1
+	install_and_check "$WORK/new.ini"
+	show_rules_to_enter
+}
+
+restore() {
+	[ "$(id -u)" = 0 ] || die "run this with sudo"
+	stock="$HOME_DIR/backup/DMRGateway.stock"
+	[ -f "$stock" ] || die "no saved stock gateway in $HOME_DIR/backup"
+	[ "$(version_of "$stock")" = "$(version_of "$BIN" | sed 's/-RD$//')" ] ||
+		die "the saved stock gateway is from a different version; nothing changed"
+	put_file "$stock" "$BIN" 755
+	before="$HOME_DIR/backup/DMRGateway.ini.before"
+	if [ -f "$before" ] && ui_yesno "Settings too?" "Also put back the settings from before the first install?
+This undoes changes made since, including on the dashboard. If you plan to
+reinstall later, answer no." n; then
+		put_file "$before" "$INI" 644
+	fi
+	restart_gateway || die "the stock gateway is in place but did not start: reboot the hotspot"
+	say "The stock gateway is back."
+}
+
+task() {
+	case "$1" in
+		install)
+			preflight
+			[ -f "$INI" ] || die "$INI is missing: set up DMR on the dashboard first"
+			configure "$INI" "$HOSTINI" "$WORK/new.ini"
+			ui_yesno "Build and install?" "$(cat "$WORK/summary")
+
+Build and install now? The hotspot drops briefly at the end." y || stop
+			fetch_source
+			build
+			install_and_check "$WORK/new.ini"
+			show_rules_to_enter
+			;;
+		settings)
+			preflight
+			change_settings
+			;;
+		rebuild)
+			preflight
+			fetch_source
+			build
+			install_and_check ""
+			;;
+		reinstall)
+			preflight
+			fetch_source
+			why=$(reuse_problem)
+			if [ -z "$why" ]; then
+				say "Nothing has changed: using the gateway built last time."
+				need_listener
+			else
+				say "Building again because $why."
+				build
+			fi
+			install_and_check ""
+			;;
+		restore)
+			restore
+			;;
+	esac
+}
+
+# One line about what is installed now.
+status() {
+	case "$(version_of "$BIN")" in
+		"") echo "Installed: no gateway found" ; return ;;
+		*-RD) which="NetLock gateway" ;;
+		*) echo "Installed: Pi-Star's own gateway"; return ;;
+	esac
+	if [ "$(ini_get "$INI" General RawMode)" = 1 ]; then m="raw mode, "; else m=""; fi
+	start=$(ini_get "$INI" General StartNet)
+	case "$start" in ""|0) start="lock off" ;; *) start="starts on $start" ;; esac
+	echo "Installed: $which, $m$start"
+}
+
+# Use dialog when someone is at a terminal; add it for as long as we run.
+setup_screens() {
+	[ "${NL_UI:-}" = text ] && return 0
+	[ -t 0 ] && [ -t 2 ] || return 0
+	if ! command -v dialog >/dev/null 2>&1; then
+		say "Adding the menu program (removed again afterwards)..."
+		if ( umask 022; /sbin/apk update >/dev/null 2>&1 &&
+			/sbin/apk add --virtual .netlock-ui dialog >/dev/null 2>&1 ); then
+			UI_ADDED=1
+		else
+			say "It could not be added, so the questions are asked as plain text."
+			return 0
+		fi
+	fi
+	dialog --print-version >/dev/null 2>&1 && UI=dialog
+	return 0
+}
+
+menu() {
+	[ "$(id -u)" = 0 ] || die "run this with sudo"
+	setup_screens
+	choice=1
+	while :; do
+		choice=$(ui_menu "Main menu" "$(status)" "$choice" \
+			1 "Install: first time setup, step by step" \
+			2 "Change settings: mode, numbers, starting network" \
+			3 "Reinstall: after a Pi-Star update, settings kept" \
+			4 "Restore: put Pi-Star's own gateway back" \
+			5 "Help: how the modes and dialing work" \
+			Q "Quit") || return 0
+		case "$choice" in
+			1) what=install ;;
+			2) what=settings ;;
+			3) what=reinstall ;;
+			4) what=restore ;;
+			5) ( help_menu ) || true; continue ;;
+			Q) return 0 ;;
+		esac
+		[ "$UI" = dialog ] && clear
+		# Each task in its own shell, so a stop returns here and tidies up
+		set +e
+		(
+			set -e
+			WORK=$(mktemp -d)
+			DEPS_ADDED=0
+			UI_ADDED=0
+			trap cleanup EXIT
+			trap 'exit 1' INT TERM HUP
+			task "$what"
+		)
+		set -e
+		say ""
+		printf 'Press Enter to go back to the menu: ' >&2
+		IFS= read -r a || return 0
+	done
+}
+
+main() {
+	trap cleanup EXIT
+	trap 'exit 1' INT TERM HUP
+	case "${1:-menu}" in
+		menu)
+			menu
+			;;
+		config)
+			[ $# = 3 ] || die "usage: config DMRGateway.ini MMDVM-Host.ini"
+			WORK=$(mktemp -d)
+			configure "$2" "$3" "$WORK/new.ini"
+			say ""
+			cat "$WORK/summary" >&2
+			show_rules_to_enter
+			cat "$WORK/new.ini"
+			;;
+		install|settings|rebuild|reinstall|restore)
+			WORK=$(mktemp -d)
+			setup_screens
+			task "$1"
+			;;
+		*)
+			die "unknown command: $1 (use install, settings, rebuild, reinstall, restore or config)"
+			;;
+	esac
+}
+
+main "$@"
