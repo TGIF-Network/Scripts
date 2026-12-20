@@ -4,7 +4,9 @@
 # Downloads the TGIF-Network Nextion package from GitHub and installs it.
 # Runs on Pi-Star 4 (dash) and Pi-Star 5 (BusyBox sh).
 #
-#   1. git clone --depth 1 into /home/pi-star/Nextion_Temp
+#   1. git clone into /home/pi-star/Nextion_Temp. Our package (NX4832K035-PS45):
+#      the NEWEST TAG on main, never untagged work ("Main" overrides, for testing).
+#      Mitch's original and the other models: newest main, --depth 1.
 #   2. build a new TGIFSpot that holds exactly the package (everything
 #      except .git, .gitattributes, Scripts/, profiles/), then swap it in;
 #      the old one is kept as /home/pi-star/TGIFSpot.prev
@@ -32,6 +34,7 @@
 # VE3RD  TGIFSpot = exactly the package + profiles/ + ColorThemes.ini;
 #        built beside, swapped in, old kept as TGIFSpot.prev   2026-12-12
 # VE3RD  profiles2.ini (passwords) lives in TGIFSpot/profiles   2026-12-12
+# VE3RD  Upgrade/Beta/PS45 install the newest tag, "Main" = newest main   2026-12-20
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -71,7 +74,8 @@ Usage: $0 <screen> [EA7KDO|Beta|Upgrade,PS45] [FF]
 Examples:
   $0 NX4832K035 EA7KDO FF              -> default KDO + verbose
   $0 NX4832K035-Original EA7KDO FF     -> default KDO (stable/original) + verbose
-  $0 NX4832K035 Beta                   -> NX4832K035-PS45 (our package), silent
+  $0 NX4832K035 Beta                   -> NX4832K035-PS45 (our package, newest tag), silent
+  $0 NX4832K035 Main FF                -> NX4832K035-PS45 newest main (untagged work), verbose
   $0 NX4832K035-KDO-RD FF              -> KDO-RD + verbose
   $0 NX4832K035-PS45 FF              -> New for Pi5 + verbose
   $0 NX3224K024 VE3RD FF               -> NX3224K024-RD + verbose
@@ -137,8 +141,10 @@ normalize_screen "$1"
 RELEASE_FLAG=""
 FEEDBACK=""
 
+USE_MAIN=""
 case "$(upper "$2")" in
     BETA|UPGRADE) RELEASE_FLAG="Upgrade" ;;
+    MAIN) RELEASE_FLAG="Upgrade"; USE_MAIN=1 ;;   # command line testing: newest main, untagged work included
 esac
 
 # Feedback if third arg, or second arg present and not beta/upgrade
@@ -176,14 +182,27 @@ log "Cloning: $repo"
 # FF (command line): git may ask for a GitHub username and token (private repo).
 # From the screen: never ask, just fail.
 if [ -n "$FEEDBACK" ]; then prompt=1; else prompt=0; fi
-sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --depth 1 "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
+g() { sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" "$@"; }
+
+if [ "${repo##*/}" = "NX4832K035-PS45" ] && [ -z "$USE_MAIN" ]; then
+    # Our package: only a tagged release is meant for users (agreed with WB3IHY).
+    # History without file contents (small), then the newest tag on main is checked out.
+    sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --filter=blob:none --no-checkout "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
+    tag=$(g describe --tags --abbrev=0 HEAD 2>/dev/null)
+    [ -n "$tag" ] || error_exit "No tagged release in ${repo##*/}"
+    g checkout -q --detach "refs/tags/$tag" || error_exit "Download failed: ${repo##*/} $tag"
+    log "Newest tag: $tag"
+else
+    # Mitch's original and the other models as before; "Main": the newest main of ours
+    sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --depth 1 "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
+    # Tag of the downloaded commit, else the commit id
+    tag=$(g describe --tags --always 2>/dev/null)
+    [ -n "$USE_MAIN" ] && tag="main-$tag"
+fi
+[ -n "$tag" ] || tag="unknown"
 
 [ -f "$TEMP_DIR/$TFT_FILE" ] || error_exit "TFT file missing: $TFT_FILE"
 log "TFT found: $TFT_FILE"
-
-# Tag of the downloaded commit, else the commit id
-tag=$(sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" describe --tags --always 2>/dev/null)
-[ -n "$tag" ] || tag="unknown"
 
 sudo chmod +x "$TEMP_DIR"/*.sh 2>/dev/null
 
