@@ -5,7 +5,7 @@
 # Runs on Pi-Star 4 (dash) and Pi-Star 5 (BusyBox sh).
 #
 #   1. git clone into /home/pi-star/Nextion_Temp. Our package (NX4832K035-PS45):
-#      the NEWEST TAG on main, never untagged work ("Main" overrides, for testing).
+#      the NEWEST TAG on main when TAGGED_ONLY=1, else the newest main ("Main" always).
 #      Mitch's original and the other models: newest main, --depth 1.
 #   2. build a new TGIFSpot that holds exactly the package (everything
 #      except .git, .gitattributes, Scripts/, profiles/), then swap it in;
@@ -16,9 +16,13 @@
 #   4. the repo tag goes in TGIFSpot/tag.txt for checkfortft.sh
 #   5. TGIFSpot is owned by pi-star (profiles/pspass: root only)
 #   /home/pi-star/Scripts is not touched (Phil installs it separately).
-#   Nothing is written to /etc or /usr/local/etc. No rsync needed.
+#   Nothing is written to /etc or /usr/local/etc, except on Pi-Star 4 the TFT is
+#   also copied to NextionDriver's DataFilesPath (/usr/local/etc/), which is where
+#   the screen's Flash button flashes it from. No rsync needed.
 #
 # Examples:
+#   ./gitcopy.sh NX4832K035PS45 Tag       -> NX4832K035-PS45 newest tagged release (command line, verbose)
+#   ./gitcopy.sh NX4832K035PS45 Main      -> NX4832K035-PS45 newest main (command line, verbose)
 #   ./gitcopy.sh NX4832K035-Original      -> NX4832K035-KDO (Mitch EA7KDO original), silent; Pi-Star 4 only
 #   ./gitcopy.sh NX4832K035 Upgrade       -> NX4832K035-PS45 (our current package; repo must be public), silent
 #   ./gitcopy.sh NX4832K035 EA7KDO FF     -> NX4832K035-KDO, with feedback
@@ -35,6 +39,9 @@
 #        built beside, swapped in, old kept as TGIFSpot.prev   2026-12-12
 # VE3RD  profiles2.ini (passwords) lives in TGIFSpot/profiles   2026-12-12
 # VE3RD  Upgrade/Beta/PS45 install the newest tag, "Main" = newest main   2026-12-20
+# VE3RD  TAGGED_ONLY=0 for now: Upgrade/Beta install the newest main   2026-12-20
+# VE3RD  Pi-Star 4: TFT also to NextionDriver DataFilesPath (Flash button)   2026-12-20
+# VE3RD  command line: "Tag" = newest tag, "Main" = newest main, both verbose   2026-12-20
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -69,9 +76,11 @@ cron_svc() {
 usage() {
     cat <<EOF
 
-Usage: $0 <screen> [EA7KDO|Beta|Upgrade,PS45] [FF]
+Usage: $0 <screen> [EA7KDO|Beta|Upgrade|Main|Tag] [FF]
 
 Examples:
+  $0 NX4832K035PS45 Tag                -> NX4832K035-PS45 newest tagged release, verbose
+  $0 NX4832K035PS45 Main               -> NX4832K035-PS45 newest main, verbose
   $0 NX4832K035 EA7KDO FF              -> default KDO + verbose
   $0 NX4832K035-Original EA7KDO FF     -> default KDO (stable/original) + verbose
   $0 NX4832K035 Beta                   -> NX4832K035-PS45 (our package, newest tag), silent
@@ -141,10 +150,15 @@ normalize_screen "$1"
 RELEASE_FLAG=""
 FEEDBACK=""
 
+# TAGGED_ONLY: 1 = Upgrade/Beta install the newest tag (release),
+#              0 = Upgrade/Beta install the newest main (development, for now)
+TAGGED_ONLY=0
+
 USE_MAIN=""
 case "$(upper "$2")" in
-    BETA|UPGRADE) RELEASE_FLAG="Upgrade" ;;
-    MAIN) RELEASE_FLAG="Upgrade"; USE_MAIN=1 ;;   # command line testing: newest main, untagged work included
+    BETA|UPGRADE) RELEASE_FLAG="Upgrade"; [ "$TAGGED_ONLY" = 1 ] || USE_MAIN=1 ;;   # screen buttons
+    MAIN) RELEASE_FLAG="Upgrade"; USE_MAIN=1; FEEDBACK=1 ;;   # command line: newest main (untagged work included)
+    TAG)  RELEASE_FLAG="Upgrade"; USE_MAIN="";  FEEDBACK=1 ;;   # command line: newest tagged release
 esac
 
 # Feedback if third arg, or second arg present and not beta/upgrade
@@ -268,6 +282,23 @@ if [ -d "$SUPPORT_DIR" ]; then
 fi
 sudo mv "$NEW" "$SUPPORT_DIR" || { sudo mv "$PREV" "$SUPPORT_DIR"; error_exit "cannot install new $SUPPORT_DIR"; }
 log "Installed in $SUPPORT_DIR, tag $tag (previous one: $PREV)"
+
+# Pi-Star 4: the screen's Flash button makes NextionDriver flash the TFT from its
+# DataFilesPath (/usr/local/etc/), not from TGIFSpot, so a copy goes there.
+# The one exception to "nothing in /usr/local/etc". Pi-Star 5 has no NextionDriver
+# (/etc/mmdvmhost is a folder there) and is flashed with the microSD card.
+if [ -f /etc/mmdvmhost ]; then
+    ndpath=$(sed -n '/^\[NextionDriver\]/,/^\[/s/^DataFilesPath=//p' /etc/mmdvmhost | tr -d '\r')
+    ndpath=${ndpath%/}
+    if [ -n "$ndpath" ] && [ -d "$ndpath" ]; then
+        if sudo cp "$SUPPORT_DIR/$TFT_FILE" "$ndpath/$TFT_FILE.new" && sudo mv "$ndpath/$TFT_FILE.new" "$ndpath/$TFT_FILE"; then
+            log "TFT copied to NextionDriver's $ndpath/"
+        else
+            sudo rm -f "$ndpath/$TFT_FILE.new"
+            error_exit "cannot copy $TFT_FILE to $ndpath"
+        fi
+    fi
+fi
 
 if [ "${BASE#NX8048}" != "$BASE" ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
     log "Installing NextionDriver v1.27"
