@@ -42,6 +42,7 @@
 # VE3RD  TAGGED_ONLY=0 for now: Upgrade/Beta install the newest main   2026-12-20
 # VE3RD  Pi-Star 4: TFT also to NextionDriver DataFilesPath (Flash button)   2026-12-20
 # VE3RD  command line: "Tag" = newest tag, "Main" = newest main, both verbose   2026-12-20
+# VE3RD  Pi-Star 5: git missing -> sudo apk add git (slot update removes it)   2026-12-21
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -189,6 +190,20 @@ repo=$(get_repo_url "$BASE" "$SUFFIX" "$RELEASE_FLAG")
 # Pi-Star 4 only. Pi-Star 5: /etc/mmdvmhost is a folder, pistar-mcp present.
 if [ "${repo##*/}" = "NX4832K035-KDO" ] && { [ -d /etc/mmdvmhost ] || [ -x /usr/bin/pistar-mcp ]; }; then
     error_exit "Original package is for Pi-Star 4 only"
+fi
+
+# Pi-Star 5: git is not in the base system, and a system update (slot switch)
+# removes it again. Install it when missing.
+if ! command -v git >/dev/null 2>&1; then
+    if [ -x /sbin/apk ] && { [ -d /etc/mmdvmhost ] || [ -x /usr/bin/pistar-mcp ]; }; then
+        log "git not installed: sudo apk add git"
+        [ -n "$FEEDBACK" ] && echo "git not installed, installing it (apk add git) ..."
+        sudo /sbin/apk add -q git >/dev/null 2>&1 || error_exit "git not installed and apk add git failed"
+        command -v git >/dev/null 2>&1 || error_exit "git not installed and apk add git failed"
+        log "git installed: $(git --version)"
+    else
+        error_exit "git not installed"
+    fi
 fi
 
 sudo rm -rf "$TEMP_DIR" && log "Cleaned $TEMP_DIR"
