@@ -41,6 +41,7 @@
 # VE3RD  Upgrade/Beta/PS45 install the newest tag, "Main" = newest main   2026-12-20
 # VE3RD  TAGGED_ONLY=0 for now: Upgrade/Beta install the newest main   2026-12-20
 # VE3RD  Pi-Star 4: TFT also to NextionDriver DataFilesPath (Flash button)   2026-12-20
+# VE3RD  TAGGED_ONLY=1: release, Upgrade/Beta install the newest tag   2026-12-22
 # VE3RD  command line: "Tag" = newest tag, "Main" = newest main, both verbose   2026-12-20
 # VE3RD  Pi-Star 5: git missing -> sudo apk add git (slot update removes it)   2026-12-21
 #######################################################################
@@ -152,8 +153,8 @@ RELEASE_FLAG=""
 FEEDBACK=""
 
 # TAGGED_ONLY: 1 = Upgrade/Beta install the newest tag (release),
-#              0 = Upgrade/Beta install the newest main (development, for now)
-TAGGED_ONLY=0
+#              0 = Upgrade/Beta install the newest main (development)
+TAGGED_ONLY=1
 
 USE_MAIN=""
 case "$(upper "$2")" in
