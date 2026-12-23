@@ -5,18 +5,24 @@
 #     sudo sh flash5b.sh FILE.tft     that one (no list)           #
 #  The list: every .tft of 100 KB or more in /home/pi-star,        #
 #  TGIFSpot, nxflash, Nextion_Temp and /usr/local/etc, newest      #
-#  first. 1 (Enter) = /home/pi-star/TGIFSpot/NX4832K035.tft        #
-#  (Pi-Star 4 and 5). Without menu and questions: flash5.sh        #
+#  first. 1 (Enter) = the screen's TFT in /home/pi-star/TGIFSpot   #
+#  (NX4832K035.tft or NX8048P070.tft, Pi-Star 4 and 5).           #
+#  Without menu and questions: flash5.sh                           #
 #  The load itself is WB3IHY's nxflash.sh (+ nxload), unchanged:   #
 #  it asks "Load it now? (y/n)", stops what holds the screen,      #
 #  loads it, puts everything back and restarts the hotspot when    #
 #  the load worked. Installed once in /home/pi-star/nxflash by     #
 #     sudo sh loader-setup.sh screen-load                          #
 #  Same file on Pi-Star 4 and Pi-Star 5.                           #
-#  ... VE3RD 2026-12-22                                            #
+#  ... VE3RD 2026-12-22, 7" (model from the TFT) 2026-12-23        #
 ####################################################################
 HOME_PS=/home/pi-star
-usual=$HOME_PS/TGIFSpot/NX4832K035.tft
+# the screen's TFT: each package holds one
+MODEL=NX4832K035
+for m in NX4832K035 NX8048P070 NX8048K070 NX3224K024; do
+    [ -f "$HOME_PS/TGIFSpot/$m.tft" ] && { MODEL=$m; break; }
+done
+usual=$HOME_PS/TGIFSpot/$MODEL.tft
 LOADER=$HOME_PS/nxflash/nxflash.sh
 
 [ "$(id -u)" = 0 ] || { echo "Run with sudo: sudo sh $0 [FILE.tft]"; exit 1; }
@@ -71,4 +77,6 @@ case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
 echo
 echo "Flashing $file ($(stamp "$file"))"
 # nxflash.sh asks "Load it now? (y/n) [n]": only y goes ahead
-sh "$LOADER" "$file"
+# the model from the file's name if it is one (else the screen's)
+case "${file##*/}" in NX????????.tft) MODEL=${file##*/}; MODEL=${MODEL%.tft} ;; esac
+NXF_MODEL=$MODEL sh "$LOADER" "$file"

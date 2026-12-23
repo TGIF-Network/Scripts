@@ -44,6 +44,7 @@
 # VE3RD  TAGGED_ONLY=1: release, Upgrade/Beta install the newest tag   2026-12-22
 # VE3RD  command line: "Tag" = newest tag, "Main" = newest main, both verbose   2026-12-20
 # VE3RD  Pi-Star 5: git missing -> sudo apk add git (slot update removes it)   2026-12-21
+# VE3RD  NX8048P070 Upgrade/-FRED = NX8048P070-Fred (7"), newest tag like PS45   2026-12-23
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -136,7 +137,12 @@ get_repo_url() {
         NX8048K070)
             echo "${REPO_BASE}/NX8048K070-KDO-Beta" ;;
         NX8048P070)
-            echo "${REPO_BASE}/NX8048P070-KDO-Beta" ;;
+            # Screen button "Upgrade" (or -FRED): Fred's 7" package, the 3.5" scaled up
+            if [ "$3" = "Upgrade" ] || [ "${2#*FRED}" != "$2" ]; then
+                echo "${REPO_BASE}/NX8048P070-Fred"
+            else
+                echo "${REPO_BASE}/NX8048P070-KDO-Beta"
+            fi ;;
         *)
             error_exit "No repo defined for model: $1" ;;
     esac
@@ -214,7 +220,8 @@ log "Cloning: $repo"
 if [ -n "$FEEDBACK" ]; then prompt=1; else prompt=0; fi
 g() { sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" "$@"; }
 
-if [ "${repo##*/}" = "NX4832K035-PS45" ] && [ -z "$USE_MAIN" ]; then
+case "${repo##*/}" in NX4832K035-PS45|NX8048P070-Fred) ours=1 ;; *) ours="" ;; esac
+if [ -n "$ours" ] && [ -z "$USE_MAIN" ]; then
     # Our package: only a tagged release is meant for users (agreed with WB3IHY).
     # History without file contents (small), then the newest tag on main is checked out.
     sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --filter=blob:none --no-checkout "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
@@ -316,7 +323,8 @@ if [ -f /etc/mmdvmhost ]; then
     fi
 fi
 
-if [ "${BASE#NX8048}" != "$BASE" ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
+# 7" screens: NextionDriver 1.27. Pi-Star 4 only (Pi-Star 5 has no NextionDriver)
+if [ "${BASE#NX8048}" != "$BASE" ] && [ -f /etc/mmdvmhost ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
     log "Installing NextionDriver v1.27"
     sudo /home/pi-star/Scripts/installND127.sh 2>/dev/null
     [ -n "$FEEDBACK" ] && echo "Installed NextionDriver Version 1.27"
