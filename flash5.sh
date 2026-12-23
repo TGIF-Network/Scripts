@@ -1,0 +1,44 @@
+#!/bin/sh
+####################################################################
+#  flash5.sh: flash the screen with no menu and no questions,      #
+#  so the screen itself can start it:                              #
+#     sudo /home/pi-star/Scripts/flash5.sh                         #
+#  TFT: /home/pi-star/TGIFSpot/NX4832K035.tft (Pi-Star 4 and 5).   #
+#  With a menu and a y/n question: flash5b.sh                      #
+#                                                                  #
+#  The load is WB3IHY's nxflash.sh (+ nxload) in /home/pi-star/    #
+#  nxflash, unchanged (installed once by                           #
+#  sudo sh loader-setup.sh screen-load). It stops what holds the   #
+#  screen -- NextionDriver on Pi-Star 4, the listener on Pi-Star   #
+#  5, i.e. what started this script -- so the load runs on its own #
+#  first: systemd-run (Pi-Star 4) or setsid (Pi-Star 5). The       #
+#  hotspot restarts when the load worked. Log: /tmp/flash5.log     #
+#  Same file on Pi-Star 4 and Pi-Star 5.                           #
+#  ... VE3RD 2026-12-22                                            #
+####################################################################
+FILE=/home/pi-star/TGIFSpot/NX4832K035.tft
+LOADER=/home/pi-star/nxflash/nxflash.sh
+LOG=/tmp/flash5.log
+SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+
+[ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
+[ -f "$FILE" ] || { echo "No TFT $FILE: nothing was changed"; exit 1; }
+[ -f "$LOADER" ] || { echo "Screen loader not installed: sudo sh loader-setup.sh screen-load"; exit 1; }
+
+if [ "${1:-}" != --run ]; then
+    # leave the program that started us: it is stopped during the load
+    if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+        systemd-run --quiet --collect /bin/sh "$SELF" --run || exit 1
+    else
+        setsid nohup /bin/sh "$SELF" --run >/dev/null 2>&1 </dev/null &
+    fi
+    echo "Flashing $FILE started (log $LOG)"
+    exit 0
+fi
+
+# --run: on our own now. nxflash.sh asks "Load it now?": the answer is yes
+{
+    echo "$(date '+%Y-%m-%d %H:%M:%S') flash5.sh: $FILE ($(date -r "$FILE" '+%Y-%m-%d %H:%M'))"
+    echo y | sh "$LOADER" "$FILE"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') nxflash.sh ended, rc=$?"
+} >"$LOG" 2>&1
