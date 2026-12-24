@@ -44,6 +44,7 @@
 # VE3RD  TAGGED_ONLY=1: release, Upgrade/Beta install the newest tag   2026-12-22
 # VE3RD  command line: "Tag" = newest tag, "Main" = newest main, both verbose   2026-12-20
 # VE3RD  Pi-Star 5: git missing -> sudo apk add git (slot update removes it)   2026-12-21
+# VE3RD  Nextion_Temp keeps only the installed tag (old checkfortft shows it)   2026-12-24
 # VE3RD  NX8048P070 Upgrade/-FRED = NX8048P070-Fred (7"), newest tag like PS45   2026-12-23
 #######################################################################
 
@@ -229,6 +230,9 @@ if [ -n "$ours" ] && [ -z "$USE_MAIN" ]; then
     [ -n "$tag" ] || error_exit "No tagged release in ${repo##*/}"
     g checkout -q --detach "refs/tags/$tag" || error_exit "Download failed: ${repo##*/} $tag"
     log "Newest tag: $tag"
+    # Mitch's older checkfortft.sh (old screens on Pi-Star 4) shows "git tag" of
+    # Nextion_Temp as the Repo Tag: keep only the installed tag there
+    g tag -l | grep -vxF "$tag" | while read -r t; do g tag -d "$t" >/dev/null; done
 else
     # Mitch's original and the other models as before; "Main": the newest main of ours
     sudo GIT_TERMINAL_PROMPT=$prompt git clone -q --depth 1 "$repo" "$TEMP_DIR" || error_exit "Download failed: ${repo##*/}"
