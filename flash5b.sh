@@ -12,7 +12,7 @@
 #  it asks "Load it now? (y/n)", stops what holds the screen,      #
 #  loads it, puts everything back and restarts the hotspot when    #
 #  the load worked. Installed once in /home/pi-star/nxflash by     #
-#     sudo sh loader-setup.sh screen-load                          #
+#     sudo sh netlock-setup.sh screen-load                          #
 #  Same file on Pi-Star 4 and Pi-Star 5.                           #
 #  ... VE3RD 2026-12-22, 7" (model from the TFT) 2026-12-23        #
 ####################################################################
@@ -28,7 +28,7 @@ LOADER=$HOME_PS/nxflash/nxflash.sh
 [ "$(id -u)" = 0 ] || { echo "Run with sudo: sudo sh $0 [FILE.tft]"; exit 1; }
 if [ ! -f "$LOADER" ]; then
     echo "The loader is not installed. Install it once with:"
-    echo "    sudo sh $HOME_PS/loader-setup.sh screen-load"
+    echo "    sudo sh $HOME_PS/netlock-setup.sh screen-load"
     exit 1
 fi
 

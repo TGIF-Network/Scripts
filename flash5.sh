@@ -10,7 +10,7 @@
 #                                                                  #
 #  The load is WB3IHY's nxflash.sh (+ nxload) in /home/pi-star/    #
 #  nxflash, unchanged (installed once by                           #
-#  sudo sh loader-setup.sh screen-load). It stops what holds the   #
+#  sudo sh netlock-setup.sh screen-load). It stops what holds the   #
 #  screen -- NextionDriver on Pi-Star 4, the listener on Pi-Star   #
 #  5, i.e. what started this script -- so the load runs on its own #
 #  first: systemd-run (Pi-Star 4) or setsid (Pi-Star 5). The       #
@@ -32,7 +32,7 @@ FILE=$DIR/${MODEL:-NX4832K035}.tft
 
 [ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
 [ -n "$MODEL" ] || { echo "No screen TFT in $DIR: nothing was changed"; exit 1; }
-[ -f "$LOADER" ] || { echo "Screen loader not installed: sudo sh loader-setup.sh screen-load"; exit 1; }
+[ -f "$LOADER" ] || { echo "Screen loader not installed: sudo sh netlock-setup.sh screen-load"; exit 1; }
 
 if [ "${1:-}" != --run ]; then
     # leave the program that started us: it is stopped during the load
