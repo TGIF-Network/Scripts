@@ -11,13 +11,16 @@
 #  What it does:                                                   #
 #   1. /home/pi-star/Scripts = the newest Scripts release (also    #
 #      when it came from EA7KDO or is old; changes made to those   #
-#      scripts by hand are replaced)                               #
-#   2. Pi-Star 5: WB3IHY's screen support (install-screen.sh)      #
-#   3. WB3IHY's screen loader, and a test of the screen that       #
+#      scripts by hand are put aside with git stash, not lost)     #
+#   2. Pi-Star 5: asks "Install the NetLock gateway now? (y/n)"    #
+#      (optional, default n; shows the DMR network on the screen's #
+#      top line; netlock-setup.sh install asks its own questions)  #
+#   3. Pi-Star 5: WB3IHY's screen support (netlock-setup.sh screen)#
+#   4. WB3IHY's screen loader, and a test of the screen that       #
 #      changes nothing (netlock-setup.sh screen-probe)             #
-#   4. the newest screen package into /home/pi-star/TGIFSpot       #
+#   5. the newest screen package into /home/pi-star/TGIFSpot       #
 #      (gitcopy.sh ... Upgrade; your profiles and colours are kept)#
-#   5. asks "Load it now? (y/n)" and loads the new screen; the     #
+#   6. asks "Load it now? (y/n)" and loads the new screen; the     #
 #      hotspot restarts by itself when it is done                  #
 #  It stops at the first step that fails, and says why.            #
 #  VE3RD 2026-12-24 (WB3IHY's loader and screen support)           #
@@ -56,7 +59,7 @@ fi
 echo "TGIFSpot screen install: Pi-Star $PS, screen $MODEL"
 
 # ---------------------------------------------------------------- 1
-step "1/5 Scripts"
+step "1/6 Scripts"
 if ! command -v git >/dev/null 2>&1; then
     if [ "$PS" = 5 ]; then
         echo "Installing git ..."
@@ -78,27 +81,72 @@ pi git -C "$S" remote set-url origin "$REPO" &&
     pi git -C "$S" fetch -q --tags --force origin ||
     die "Scripts could not be downloaded. Check the internet connection."
 tag=$(pi git -C "$S" describe --tags --abbrev=0 origin/main 2>/dev/null) || die "no Scripts release found."
+# Scripts changed by hand: put the changes aside (git stash) before the release replaces them
+if [ -n "$(pi git -C "$S" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    when=$(date +%Y-%m-%d-%H%M)
+    if pi git -C "$S" -c user.name=tgif-install -c user.email=tgif-install@localhost \
+            stash push -q -m "tgif-install $when: changes made by hand"; then
+        echo "Your own changes in Scripts were put aside, not lost. To see them:"
+        echo "  cd $S; git stash list; git stash show -p"
+    else
+        keep="$S.saved-$when"
+        pi git -C "$S" diff --name-only HEAD 2>/dev/null | while IFS= read -r f; do
+            [ -f "$S/$f" ] || continue
+            mkdir -p "$keep/$(dirname "$f")" && cp -p "$S/$f" "$keep/$f" || exit 1
+        done || { rm -rf "$keep"; die "your own changes in Scripts could not be saved, so nothing was changed."; }
+        echo "Your own changes in Scripts could not be put aside with git, so the files"
+        echo "you changed were copied to $keep"
+    fi
+fi
 pi git -C "$S" checkout -q -f --detach "refs/tags/$tag" || die "Scripts $tag could not be put in place."
 chmod +x "$S"/*.sh 2>/dev/null
 echo "Scripts: release $tag"
 
 # ---------------------------------------------------------------- 2
-if [ "$PS" = 5 ]; then
-    step "2/5 Screen support (WB3IHY)"
-    NL_UI=text sh "$S/install-screen.sh" || die "screen support was not installed (see above)."
-else
-    step "2/5 Screen support: NextionDriver (Pi-Star $PS), nothing to install"
-fi
-
-# ---------------------------------------------------------------- 3
-step "3/5 Screen loader (WB3IHY) and a test of the screen"
+# WB3IHY's setup program: gateway, screen support and screen loader
+cd "$H" || die "cannot open $H."
 new=$NL.new
 if wget -q -O "$new" "$NLURL" && [ "$(tail -n 1 "$new")" = 'main "$@"' ] && sh -n "$new"; then
     mv "$new" "$NL" || die "could not save $NL"
 else
     rm -f "$new"
-    die "the screen loader could not be downloaded. Check the internet connection."
+    die "WB3IHY's setup program could not be downloaded. Check the internet connection."
 fi
+if [ "$PS" = 5 ]; then
+    step "2/6 NetLock gateway (WB3IHY), optional"
+    gwv=$(/usr/bin/DMRGateway -v 2>/dev/null | awk '/version/ { print $3; exit }')
+    case "$gwv" in
+        *-RD)
+            echo "The NetLock gateway is already installed ($gwv): nothing to do." ;;
+        *)
+            echo "The NetLock gateway shows the DMR network on the screen's top line."
+            echo "DMR must already go through DMRGateway (set on the dashboard)."
+            printf 'Install the NetLock gateway now? (y/n) [n]: '
+            read -r a || a=n
+            case "$a" in
+                y|Y|yes|YES|Yes)
+                    NL_UI=text sh "$NL" install || {
+                        echo "The gateway was not installed (see above). Carrying on with the screen."
+                        echo "To install it later:  sudo sh $NL install"
+                    } ;;
+                *)
+                    echo "Skipped. To install it later:  sudo sh $NL install" ;;
+            esac ;;
+    esac
+else
+    step "2/6 NetLock gateway: Pi-Star 5 only, nothing to do"
+fi
+
+# ---------------------------------------------------------------- 3
+if [ "$PS" = 5 ]; then
+    step "3/6 Screen support (WB3IHY)"
+    NL_UI=text sh "$NL" screen || die "screen support was not installed (see above)."
+else
+    step "3/6 Screen support: NextionDriver (Pi-Star $PS), nothing to install"
+fi
+
+# ---------------------------------------------------------------- 4
+step "4/6 Screen loader (WB3IHY) and a test of the screen"
 loader=yes
 NL_UI=text sh "$NL" screen-probe || {
     loader=""
@@ -106,13 +154,13 @@ NL_UI=text sh "$NL" screen-probe || {
     echo "be loaded with the Flash page's OK to Flash button."
 }
 
-# ---------------------------------------------------------------- 4
-step "4/5 The newest screen package"
+# ---------------------------------------------------------------- 5
+step "5/6 The newest screen package"
 sh "$S/gitcopy.sh" "$MODEL" Upgrade FF || die "the screen package was not installed (see above)."
 [ -f "$T/$MODEL.tft" ] || die "the package has no $MODEL.tft"
 
-# ---------------------------------------------------------------- 5
-step "5/5 Load the new screen"
+# ---------------------------------------------------------------- 6
+step "6/6 Load the new screen"
 if [ -n "$loader" ] && [ -f "$H/nxflash/nxflash.sh" ]; then
     # nxflash.sh asks "Load it now? (y/n)" and restarts the hotspot when done
     NXF_MODEL=$MODEL sh "$H/nxflash/nxflash.sh" "$T/$MODEL.tft"
