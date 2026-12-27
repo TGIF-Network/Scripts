@@ -46,6 +46,7 @@
 # VE3RD  Pi-Star 5: git missing -> sudo apk add git (slot update removes it)   2026-12-21
 # VE3RD  Nextion_Temp keeps only the installed tag (old checkfortft shows it)   2026-12-24
 # VE3RD  NX8048P070 Upgrade/-FRED = NX8048P070-Fred (7"), newest tag like PS45   2026-12-23
+# VE3RD  NX8048K070 Upgrade/-FRED = NX8048K070-Fred (7" K), newest tag   2026-12-27
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -136,7 +137,12 @@ get_repo_url() {
                     fi ;;
             esac ;;
         NX8048K070)
-            echo "${REPO_BASE}/NX8048K070-KDO-Beta" ;;
+            # Screen button "Upgrade" (or -FRED): Fred's 7" K package (the 7" P made K)
+            if [ "$3" = "Upgrade" ] || [ "${2#*FRED}" != "$2" ]; then
+                echo "${REPO_BASE}/NX8048K070-Fred"
+            else
+                echo "${REPO_BASE}/NX8048K070-KDO-Beta"
+            fi ;;
         NX8048P070)
             # Screen button "Upgrade" (or -FRED): Fred's 7" package, the 3.5" scaled up
             if [ "$3" = "Upgrade" ] || [ "${2#*FRED}" != "$2" ]; then
@@ -221,7 +227,7 @@ log "Cloning: $repo"
 if [ -n "$FEEDBACK" ]; then prompt=1; else prompt=0; fi
 g() { sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" "$@"; }
 
-case "${repo##*/}" in NX4832K035-PS45|NX8048P070-Fred) ours=1 ;; *) ours="" ;; esac
+case "${repo##*/}" in NX4832K035-PS45|NX8048P070-Fred|NX8048K070-Fred) ours=1 ;; *) ours="" ;; esac
 if [ -n "$ours" ] && [ -z "$USE_MAIN" ]; then
     # Our package: only a tagged release is meant for users (agreed with WB3IHY).
     # History without file contents (small), then the newest tag on main is checked out.

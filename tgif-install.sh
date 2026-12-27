@@ -7,6 +7,7 @@
 #    cd /tmp && wget -q https://raw.githubusercontent.com/TGIF-Network/Scripts/main/tgif-install.sh && sudo sh tgif-install.sh
 #                                                                  #
 #  7" screen:  ... && sudo sh tgif-install.sh NX8048P070           #
+#  7" K screen: ... && sudo sh tgif-install.sh NX8048K070          #
 #                                                                  #
 #  What it does:                                                   #
 #   1. /home/pi-star/Scripts = the newest Scripts release (also    #
@@ -42,8 +43,8 @@ pi()   { sudo -u pi-star -H "$@"; }       # git as pi-star: Scripts stays pi-sta
 
 [ "$(id -u)" = 0 ] || { echo "Type it with sudo:  sudo sh tgif-install.sh"; exit 1; }
 case "$MODEL" in
-    NX4832K035|NX8048P070) ;;
-    *) echo "Unknown screen $MODEL. Use NX4832K035 (3.5\") or NX8048P070 (7\")."; exit 1 ;;
+    NX4832K035|NX8048P070|NX8048K070) ;;
+    *) echo "Unknown screen $MODEL. Use NX4832K035 (3.5\"), NX8048P070 or NX8048K070 (7\")."; exit 1 ;;
 esac
 if [ -f /etc/pistar-os-release ]; then PS=5
 elif [ -f /etc/pistar-release ]; then PS=4
