@@ -15,7 +15,8 @@
 #      wpa_supplicant.conf, pspass ... passwords) and ColorThemes.ini
 #   4. the repo tag goes in TGIFSpot/tag.txt for checkfortft.sh
 #   5. TGIFSpot is owned by pi-star (profiles/pspass: root only)
-#   /home/pi-star/Scripts is not touched (Phil installs it separately).
+#   0. /home/pi-star/Scripts is first brought to the newest Scripts tag if it is
+#      behind (as update.sh), then gitcopy starts again with the new gitcopy.sh
 #   Nothing is written to /etc or /usr/local/etc, except on Pi-Star 4 the TFT is
 #   also copied to NextionDriver's DataFilesPath (/usr/local/etc/), which is where
 #   the screen's Flash button flashes it from. No rsync needed.
@@ -47,6 +48,7 @@
 # VE3RD  Nextion_Temp keeps only the installed tag (old checkfortft shows it)   2026-12-24
 # VE3RD  NX8048P070 Upgrade/-FRED = NX8048P070-Fred (7"), newest tag like PS45   2026-12-23
 # VE3RD  NX8048K070 Upgrade/-FRED = NX8048K070-Fred (7" K), newest tag   2026-12-27
+# VE3RD  Scripts behind the newest tag: updated first, then start again   2026-12-27
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -188,7 +190,12 @@ TFT_FILE="${BASE}.tft"
 # ────────────────────────────────────────────────
 start=$(date +%s)
 
-echo "$(date '+%Y-%m-%d %H:%M:%S') Started for ${BASE}${SUFFIX}" > "$LOG_FILE"
+# a new log, except when started again after a Scripts update (that is in it)
+if [ -n "$GC_SCRIPTS_CHECKED" ]; then
+    log "Started again for ${BASE}${SUFFIX}"
+else
+    echo "$(date '+%Y-%m-%d %H:%M:%S') Started for ${BASE}${SUFFIX}" > "$LOG_FILE"
+fi
 log "Starting: ${BASE}${SUFFIX} | TFT: $TFT_FILE | Release: ${RELEASE_FLAG:-no} | Feedback: ${FEEDBACK:-off}"
 
 [ -n "$FEEDBACK" ] || exec 2>/dev/null
@@ -217,6 +224,48 @@ if ! command -v git >/dev/null 2>&1; then
         log "git installed: $(git --version)"
     else
         error_exit "git not installed"
+    fi
+fi
+
+# Scripts out of date (a new screen, an old Scripts): bring it to the newest
+# Scripts tag first, as update.sh does, then start again with the new gitcopy.sh.
+# Never stops the screen install: on any problem it carries on with what is there.
+# Not on the machine Scripts is posted from (PrepareScripts.sh), not with hand changes.
+SCRIPTS_DIR=/home/pi-star/Scripts
+sg() {
+    if [ "$(id -u)" = "0" ]; then
+        sudo -u pi-star -H GIT_TERMINAL_PROMPT=0 git -C "$SCRIPTS_DIR" "$@"
+    else
+        GIT_TERMINAL_PROMPT=0 git -C "$SCRIPTS_DIR" "$@"
+    fi
+}
+if [ -z "$GC_SCRIPTS_CHECKED" ] && [ -d "$SCRIPTS_DIR/.git" ] && [ ! -f /home/pi-star/PrepareScripts.sh ]; then
+    sudo chown -R pi-star:pi-star "$SCRIPTS_DIR" 2>/dev/null
+    have=$(sg describe --tags --always 2>/dev/null)
+    if [ -n "$(sg status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        log "Scripts ($have) has changes made by hand: not updated"
+    elif ! timeout 60 sudo -u pi-star -H GIT_TERMINAL_PROMPT=0 git -C "$SCRIPTS_DIR" fetch -q --tags --force origin 2>/dev/null; then
+        log "Scripts ($have): could not check for a newer one, carrying on"
+    else
+        newest=$(sg describe --tags --abbrev=0 origin/main 2>/dev/null)
+        if [ -z "$newest" ]; then
+            log "Scripts ($have): no tagged release found, carrying on"
+        elif sg merge-base --is-ancestor "refs/tags/$newest" HEAD 2>/dev/null; then
+            log "Scripts up to date ($have)"
+        elif sg checkout -q --detach "refs/tags/$newest" 2>/dev/null; then
+            log "Scripts updated: $have -> $newest"
+            [ -n "$FEEDBACK" ] && echo "Scripts updated: $have -> $newest"
+            sudo chmod +x "$SCRIPTS_DIR"/*.sh 2>/dev/null
+            # start again with the new gitcopy.sh, if that is the one running
+            if [ "$(readlink -f "$0")" = "$SCRIPTS_DIR/gitcopy.sh" ] && [ -f "$SCRIPTS_DIR/gitcopy.sh" ]; then
+                log "Starting again with the new gitcopy.sh"
+                GC_SCRIPTS_CHECKED=1
+                export GC_SCRIPTS_CHECKED
+                exec sh "$SCRIPTS_DIR/gitcopy.sh" "$@"
+            fi
+        else
+            log "Scripts ($have): update to $newest failed, carrying on"
+        fi
     fi
 fi
 
