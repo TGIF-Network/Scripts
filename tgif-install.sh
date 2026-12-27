@@ -20,8 +20,8 @@
 #      changes nothing (netlock-setup.sh screen-probe)             #
 #   5. the newest screen package into /home/pi-star/TGIFSpot       #
 #      (gitcopy.sh ... Upgrade; your profiles and colours are kept)#
-#      Pi-Star 3/4: MMDVMHost then waits for NextionDriver at boot #
-#      (TGIFSpot/startorder.sh)                                    #
+#      Pi-Star 3/4: gitcopy.sh also makes MMDVMHost wait for       #
+#      NextionDriver at boot (TGIFSpot/startorder.sh)              #
 #   6. asks "Load it now? (y/n)" and loads the new screen; the     #
 #      hotspot restarts by itself when it is done                  #
 #  It stops at the first step that fails, and says why.            #
@@ -160,15 +160,6 @@ NL_UI=text sh "$NL" screen-probe || {
 step "5/6 The newest screen package"
 sh "$S/gitcopy.sh" "$MODEL" Upgrade FF || die "the screen package was not installed (see above)."
 [ -f "$T/$MODEL.tft" ] || die "the package has no $MODEL.tft"
-# Pi-Star 3/4: MMDVMHost waits for NextionDriver at boot (startorder.sh, kept across reboots)
-if [ "$PS" = 4 ]; then
-    if [ -f "$T/startorder.sh" ]; then
-        sh "$T/startorder.sh" ||
-            echo "The start order could not be set (see above). The screen still works; to try again: sudo sh $T/startorder.sh"
-    else
-        echo "This package has no startorder.sh: start order left as it is."
-    fi
-fi
 
 # ---------------------------------------------------------------- 6
 step "6/6 Load the new screen"

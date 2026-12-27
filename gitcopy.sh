@@ -334,6 +334,16 @@ if [ "${BASE#NX8048}" != "$BASE" ] && [ -f /etc/mmdvmhost ] && [ -x /home/pi-sta
     [ -n "$FEEDBACK" ] && echo "Installed NextionDriver Version 1.27"
 fi
 
+# Pi-Star 4: MMDVMHost waits for NextionDriver at boot, else after the flash's
+# restart it can start first and miss the screen. Kept across reboots; output to the log.
+if [ -f /etc/mmdvmhost ] && [ -f "$SUPPORT_DIR/startorder.sh" ]; then
+    if sudo sh "$SUPPORT_DIR/startorder.sh" >>"$LOG_FILE" 2>&1; then
+        log "Start order set: MMDVMHost after NextionDriver"
+    else
+        log "startorder.sh failed (see above); the screen still works"
+    fi
+fi
+
 cron_svc start
 
 duration=$(( $(date +%s) - start ))
