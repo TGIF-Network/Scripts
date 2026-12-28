@@ -8,6 +8,9 @@
 #                                                                  #
 #  7" screen:  ... && sudo sh tgif-install.sh NX8048P070           #
 #  7" K screen: ... && sudo sh tgif-install.sh NX8048K070          #
+#  2.4" screen: ... && sudo sh tgif-install.sh NX3224K024          #
+#    (Pi-Star 4 only; its original layout: step 5 is              #
+#    gitcopy.sh NX3224K024 into /usr/local/etc/Nextion_Support)    #
 #                                                                  #
 #  What it does:                                                   #
 #   1. /home/pi-star/Scripts = the newest Scripts release (also    #
@@ -27,6 +30,7 @@
 #      hotspot restarts by itself when it is done                  #
 #  It stops at the first step that fails, and says why.            #
 #  VE3RD 2026-12-24 (WB3IHY's loader and screen support)           #
+#  VE3RD 2026-12-28 2.4" NX3224K024 (Pi-Star 4, Nextion_Support)   #
 ####################################################################
 set -u
 MODEL=${1:-NX4832K035}
@@ -43,12 +47,20 @@ pi()   { sudo -u pi-star -H "$@"; }       # git as pi-star: Scripts stays pi-sta
 
 [ "$(id -u)" = 0 ] || { echo "Type it with sudo:  sudo sh tgif-install.sh"; exit 1; }
 case "$MODEL" in
-    NX4832K035|NX8048P070|NX8048K070) ;;
-    *) echo "Unknown screen $MODEL. Use NX4832K035 (3.5\"), NX8048P070 or NX8048K070 (7\")."; exit 1 ;;
+    NX4832K035|NX8048P070|NX8048K070|NX3224K024) ;;
+    *) echo "Unknown screen $MODEL. Use NX4832K035 (3.5\"), NX8048P070 or NX8048K070 (7\"), NX3224K024 (2.4\")."; exit 1 ;;
 esac
 if [ -f /etc/pistar-os-release ]; then PS=5
 elif [ -f /etc/pistar-release ]; then PS=4
 else echo "This is not a Pi-Star hotspot."; exit 1
+fi
+# The 2.4": its original package (bash scripts in /usr/local/etc/Nextion_Support,
+# flashed by NextionDriver): Pi-Star 3/4 only. Its TFT is left in Nextion_Temp.
+if [ "$MODEL" = NX3224K024 ]; then
+    [ "$PS" = 4 ] || { echo "The 2.4\" screen (NX3224K024) is for Pi-Star 3/4 only."; exit 1; }
+    TFT=$H/Nextion_Temp/$MODEL.tft
+else
+    TFT=$T/$MODEL.tft
 fi
 
 # Pi-Star 3/4 runs read-only: writable now, read-only again at the end if it was
@@ -160,13 +172,13 @@ NL_UI=text sh "$NL" screen-probe || {
 # ---------------------------------------------------------------- 5
 step "5/6 The newest screen package"
 sh "$S/gitcopy.sh" "$MODEL" Upgrade FF || die "the screen package was not installed (see above)."
-[ -f "$T/$MODEL.tft" ] || die "the package has no $MODEL.tft"
+[ -f "$TFT" ] || die "the package has no $MODEL.tft"
 
 # ---------------------------------------------------------------- 6
 step "6/6 Load the new screen"
 if [ -n "$loader" ] && [ -f "$H/nxflash/nxflash.sh" ]; then
     # nxflash.sh asks "Load it now? (y/n)" and restarts the hotspot when done
-    NXF_MODEL=$MODEL sh "$H/nxflash/nxflash.sh" "$T/$MODEL.tft"
+    NXF_MODEL=$MODEL sh "$H/nxflash/nxflash.sh" "$TFT"
     echo ""
     echo "If the screen was not loaded: on the screen's Flash page press"
     echo "GIT Copy EA7KDO Upgrade, wait for the green OK to Flash button, press it."

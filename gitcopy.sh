@@ -20,6 +20,9 @@
 #   Nothing is written to /etc or /usr/local/etc, except on Pi-Star 4 the TFT is
 #   also copied to NextionDriver's DataFilesPath (/usr/local/etc/), which is where
 #   the screen's Flash button flashes it from. No rsync needed.
+#   The 2.4" (NX3224K024-RD) keeps its original layout: its newest tag is laid over
+#   /usr/local/etc/Nextion_Support (the user's files there stay), the TFT goes to
+#   NextionDriver's DataFilesPath, and TGIFSpot is not touched. Pi-Star 4 only.
 #
 # Examples:
 #   ./gitcopy.sh NX4832K035PS45 Tag       -> NX4832K035-PS45 newest tagged release (command line, verbose)
@@ -49,6 +52,8 @@
 # VE3RD  NX8048P070 Upgrade/-FRED = NX8048P070-Fred (7"), newest tag like PS45   2026-12-23
 # VE3RD  NX8048K070 Upgrade/-FRED = NX8048K070-Fred (7" K), newest tag   2026-12-27
 # VE3RD  Scripts behind the newest tag: updated first, then start again   2026-12-27
+# VE3RD  NX3224K024 (2.4"): newest tag of -RD into /usr/local/etc/Nextion_Support,
+#        original layout, Pi-Star 4 only   2026-12-28
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -80,6 +85,34 @@ cron_svc() {
     fi
 }
 
+# Pi-Star 4: the screen's Flash button makes NextionDriver flash the TFT from its
+# DataFilesPath (/usr/local/etc/), so a copy of TFT $1 goes there.
+# The one exception to "nothing in /usr/local/etc" for TGIFSpot packages.
+# Pi-Star 5 has no NextionDriver (/etc/mmdvmhost is a folder there): nothing done.
+nd_tft() {
+    [ -f /etc/mmdvmhost ] || return 0
+    ndpath=$(sed -n '/^\[NextionDriver\]/,/^\[/s/^DataFilesPath=//p' /etc/mmdvmhost | tr -d '\r')
+    ndpath=${ndpath%/}
+    [ -n "$ndpath" ] && [ -d "$ndpath" ] || return 0
+    if sudo cp "$1" "$ndpath/$TFT_FILE.new" && sudo mv "$ndpath/$TFT_FILE.new" "$ndpath/$TFT_FILE"; then
+        log "TFT copied to NextionDriver's $ndpath/"
+    else
+        sudo rm -f "$ndpath/$TFT_FILE.new"
+        error_exit "cannot copy $TFT_FILE to $ndpath"
+    fi
+}
+
+finish() {
+    cron_svc start
+    duration=$(( $(date +%s) - start ))
+    if [ -n "$FEEDBACK" ]; then
+        echo "Repo cloned: $repo"
+        echo "Git tag/branch: $tag"
+    fi
+    printf "%s Ready to Flash!\r %s %s secs\n" "${BASE}${SUFFIX}" "$tag" "$duration"
+    exit 0
+}
+
 usage() {
     cat <<EOF
 
@@ -94,7 +127,8 @@ Examples:
   $0 NX4832K035 Main FF                -> NX4832K035-PS45 newest main (untagged work), verbose
   $0 NX4832K035-KDO-RD FF              -> KDO-RD + verbose
   $0 NX4832K035-PS45 FF              -> New for Pi5 + verbose
-  $0 NX3224K024 VE3RD FF               -> NX3224K024-RD + verbose
+  $0 NX3224K024 VE3RD FF               -> NX3224K024-RD newest tag into
+                                          /usr/local/etc/Nextion_Support + verbose (Pi-Star 4)
 
 Valid base models: $VALID_BASE_MODELS
 
@@ -212,6 +246,11 @@ repo=$(get_repo_url "$BASE" "$SUFFIX" "$RELEASE_FLAG")
 if [ "${repo##*/}" = "NX4832K035-KDO" ] && { [ -d /etc/mmdvmhost ] || [ -x /usr/bin/pistar-mcp ]; }; then
     error_exit "Original package is for Pi-Star 4 only"
 fi
+# The 2.4" package: bash scripts in /usr/local/etc/Nextion_Support, flashed by
+# NextionDriver. Pi-Star 4 only, as the original.
+if [ "$BASE" = "NX3224K024" ] && { [ -d /etc/mmdvmhost ] || [ -x /usr/bin/pistar-mcp ]; }; then
+    error_exit "The 2.4\" package is for Pi-Star 4 only"
+fi
 
 # Pi-Star 5: git is not in the base system, and a system update (slot switch)
 # removes it again. Install it when missing.
@@ -276,7 +315,7 @@ log "Cloning: $repo"
 if [ -n "$FEEDBACK" ]; then prompt=1; else prompt=0; fi
 g() { sudo git -c safe.directory="$TEMP_DIR" -C "$TEMP_DIR" "$@"; }
 
-case "${repo##*/}" in NX4832K035-PS45|NX8048P070-Fred|NX8048K070-Fred) ours=1 ;; *) ours="" ;; esac
+case "${repo##*/}" in NX4832K035-PS45|NX8048P070-Fred|NX8048K070-Fred|NX3224K024-RD) ours=1 ;; *) ours="" ;; esac
 if [ -n "$ours" ] && [ -z "$USE_MAIN" ]; then
     # Our package: only a tagged release is meant for users (agreed with WB3IHY).
     # History without file contents (small), then the newest tag on main is checked out.
@@ -301,6 +340,33 @@ fi
 log "TFT found: $TFT_FILE"
 
 sudo chmod +x "$TEMP_DIR"/*.sh 2>/dev/null
+
+# The 2.4": its original layout. The package is laid over Nextion_Support, so the
+# user's own files there (profiles.txt, user.csv ...) stay. TGIFSpot is not touched.
+if [ "$BASE" = "NX3224K024" ]; then
+    ND_SUPPORT=/usr/local/etc/Nextion_Support
+    sudo mkdir -p "$ND_SUPPORT" || error_exit "cannot make $ND_SUPPORT"
+    for p in "$TEMP_DIR"/* "$TEMP_DIR"/.[!.]*; do
+        [ -e "$p" ] || continue
+        n="${p##*/}"
+        case "$n" in .git|.gitattributes|"$TFT_FILE") continue ;; esac
+        sudo cp -R "$p" "$ND_SUPPORT/" || error_exit "copy to $ND_SUPPORT failed"
+    done
+    sudo chmod +x "$ND_SUPPORT"/*.sh 2>/dev/null
+    echo "$tag" | sudo tee "$ND_SUPPORT/tag.txt" >/dev/null
+    log "Installed in $ND_SUPPORT, tag $tag"
+    nd_tft "$TEMP_DIR/$TFT_FILE"
+    # the Flash page's Copy button copies /home/pi-star/NX3224K024.tft to
+    # /usr/local/etc: the same TFT there, so any order of the buttons works
+    if sudo cp "$TEMP_DIR/$TFT_FILE" "/home/pi-star/$TFT_FILE.new" && sudo mv "/home/pi-star/$TFT_FILE.new" "/home/pi-star/$TFT_FILE"; then
+        sudo chown pi-star:pi-star "/home/pi-star/$TFT_FILE" 2>/dev/null
+        log "TFT copied to /home/pi-star/ (Copy button)"
+    else
+        sudo rm -f "/home/pi-star/$TFT_FILE.new"
+        error_exit "cannot copy $TFT_FILE to /home/pi-star"
+    fi
+    finish
+fi
 
 # The new TGIFSpot is built beside the old one and only swapped in when
 # complete: it holds exactly the package, plus the user's profiles/ and
@@ -365,22 +431,8 @@ fi
 sudo mv "$NEW" "$SUPPORT_DIR" || { sudo mv "$PREV" "$SUPPORT_DIR"; error_exit "cannot install new $SUPPORT_DIR"; }
 log "Installed in $SUPPORT_DIR, tag $tag (previous one: $PREV)"
 
-# Pi-Star 4: the screen's Flash button makes NextionDriver flash the TFT from its
-# DataFilesPath (/usr/local/etc/), not from TGIFSpot, so a copy goes there.
-# The one exception to "nothing in /usr/local/etc". Pi-Star 5 has no NextionDriver
-# (/etc/mmdvmhost is a folder there) and is flashed with the microSD card.
-if [ -f /etc/mmdvmhost ]; then
-    ndpath=$(sed -n '/^\[NextionDriver\]/,/^\[/s/^DataFilesPath=//p' /etc/mmdvmhost | tr -d '\r')
-    ndpath=${ndpath%/}
-    if [ -n "$ndpath" ] && [ -d "$ndpath" ]; then
-        if sudo cp "$SUPPORT_DIR/$TFT_FILE" "$ndpath/$TFT_FILE.new" && sudo mv "$ndpath/$TFT_FILE.new" "$ndpath/$TFT_FILE"; then
-            log "TFT copied to NextionDriver's $ndpath/"
-        else
-            sudo rm -f "$ndpath/$TFT_FILE.new"
-            error_exit "cannot copy $TFT_FILE to $ndpath"
-        fi
-    fi
-fi
+# Pi-Star 4: a copy of the TFT for NextionDriver (the Flash button)
+nd_tft "$SUPPORT_DIR/$TFT_FILE"
 
 # 7" screens: NextionDriver 1.27. Pi-Star 4 only (Pi-Star 5 has no NextionDriver)
 if [ "${BASE#NX8048}" != "$BASE" ] && [ -f /etc/mmdvmhost ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
@@ -399,14 +451,4 @@ if [ -f /etc/mmdvmhost ] && [ -f "$SUPPORT_DIR/startorder.sh" ]; then
     fi
 fi
 
-cron_svc start
-
-duration=$(( $(date +%s) - start ))
-
-if [ -n "$FEEDBACK" ]; then
-    echo "Repo cloned: $repo"
-    echo "Git tag/branch: $tag"
-fi
-
-printf "%s Ready to Flash!\r %s %s secs\n" "${BASE}${SUFFIX}" "$tag" "$duration"
-exit 0
+finish
