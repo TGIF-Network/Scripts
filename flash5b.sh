@@ -15,14 +15,21 @@
 #     sudo sh netlock-setup.sh screen-load                          #
 #  Same file on Pi-Star 4 and Pi-Star 5.                           #
 #  ... VE3RD 2026-12-22, 7" (model from the TFT) 2026-12-23        #
+#  ... 2.4" (Pi-Star 4): 1 = /usr/local/etc/NX3224K024.tft 2026-12-28#
 ####################################################################
 HOME_PS=/home/pi-star
 # the screen's TFT: each package holds one
 MODEL=NX4832K035
-for m in NX4832K035 NX8048P070 NX8048K070 NX3224K024; do
-    [ -f "$HOME_PS/TGIFSpot/$m.tft" ] && { MODEL=$m; break; }
+usual=
+for m in NX4832K035 NX8048P070 NX8048K070; do
+    [ -f "$HOME_PS/TGIFSpot/$m.tft" ] && { MODEL=$m; usual=$HOME_PS/TGIFSpot/$m.tft; break; }
 done
-usual=$HOME_PS/TGIFSpot/$MODEL.tft
+# the 2.4" keeps its original layout (Pi-Star 4): its TFT is in /usr/local/etc
+if [ -z "$usual" ] && [ -d /usr/local/etc/Nextion_Support ] && [ -f /usr/local/etc/NX3224K024.tft ]; then
+    MODEL=NX3224K024
+    usual=/usr/local/etc/NX3224K024.tft
+fi
+[ -n "$usual" ] || usual=$HOME_PS/TGIFSpot/$MODEL.tft
 LOADER=$HOME_PS/nxflash/nxflash.sh
 
 [ "$(id -u)" = 0 ] || { echo "Run with sudo: sudo sh $0 [FILE.tft]"; exit 1; }
@@ -49,7 +56,7 @@ else
             } | awk '!seen[$0]++')
     [ -n "$list" ] || { echo "No TFT found: nothing was changed"; exit 1; }
     echo
-    echo "TFT files on this hotspot (1 = TGIFSpot's):"
+    echo "TFT files on this hotspot (1 = the screen's, $usual):"
     n=0
     echo "$list" | while IFS= read -r f; do
         n=$((n + 1))

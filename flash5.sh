@@ -5,7 +5,8 @@
 #     sudo /home/pi-star/Scripts/flash5.sh                         #
 #  TFT: the screen's TFT in /home/pi-star/TGIFSpot (Pi-Star 4 and  #
 #  5): NX4832K035.tft (3.5") or NX8048P070.tft (7"), whichever     #
-#  the installed package holds.                                    #
+#  the installed package holds. 2.4" (Pi-Star 4, original layout): #
+#  /usr/local/etc/NX3224K024.tft                                   #
 #  With a menu and a y/n question: flash5b.sh                      #
 #                                                                  #
 #  The load is WB3IHY's nxflash.sh (+ nxload) in /home/pi-star/    #
@@ -17,6 +18,7 @@
 #  hotspot restarts when the load worked. Log: /tmp/flash5.log     #
 #  Same file on Pi-Star 4 and Pi-Star 5.                           #
 #  ... VE3RD 2026-12-22, 7" (model from the TFT) 2026-12-23        #
+#  ... 2.4" from /usr/local/etc 2026-12-28                         #
 ####################################################################
 DIR=/home/pi-star/TGIFSpot
 LOADER=/home/pi-star/nxflash/nxflash.sh
@@ -25,9 +27,15 @@ SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 # the screen's TFT: each package holds one
 MODEL=
-for m in NX4832K035 NX8048P070 NX8048K070 NX3224K024; do
+for m in NX4832K035 NX8048P070 NX8048K070; do
     [ -f "$DIR/$m.tft" ] && { MODEL=$m; break; }
 done
+# the 2.4" keeps its original layout (Pi-Star 4): the TFT gitcopy put in
+# /usr/local/etc for NextionDriver, the one the old Flash button loaded
+if [ -z "$MODEL" ] && [ -d /usr/local/etc/Nextion_Support ] && [ -f /usr/local/etc/NX3224K024.tft ]; then
+    MODEL=NX3224K024
+    DIR=/usr/local/etc
+fi
 FILE=$DIR/${MODEL:-NX4832K035}.tft
 
 [ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
@@ -41,7 +49,8 @@ if [ "${1:-}" != --run ]; then
     else
         setsid nohup /bin/sh "$SELF" --run >/dev/null 2>&1 </dev/null &
     fi
-    echo "Flashing $FILE started (log $LOG)"
+    # one short line: the screen shows it (result01 holds 50 characters)
+    echo "Flashing ${FILE##*/} started"
     exit 0
 fi
 
