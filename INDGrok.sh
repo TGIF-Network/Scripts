@@ -2,6 +2,9 @@
 ############################################################
 # Script to automate Nextion Driver installation           #
 # VE3RD                                      2020/10/04    #
+# VE3RD  as IND.sh: ID list /home/nextion-screen/user.csv, #
+#        nightly job runs Scripts/getstripped.sh, screen   #
+#        files with gitcopy.sh              2026-12-28     #
 ############################################################
 set -o errexit
 set -o pipefail
@@ -123,6 +126,38 @@ show_temp_menu() {
         2>&1 >/dev/tty
 }
 
+# Which screen, for gitcopy.sh
+pick_screen() {
+    dialog --clear --backtitle "Nextion Driver Installation - VE3RD $VER" --title "Screen" \
+        --menu "Which screen is connected?" 12 60 3 \
+        NX4832K035 "3.5 inch" \
+        NX8048P070 "7 inch P (Intelligent)" \
+        NX8048K070 "7 inch K (Enhanced)" \
+        2>&1 >/dev/tty
+}
+
+# NextionDriver reads its ID list from DataFilesPath + DMRidFile: point it at
+# /home/nextion-screen/user.csv, the same file as on Pi-Star 5 (getstripped.sh keeps it).
+set_idfile() {
+    local dfp up idfile
+    dfp=$(sed -n '/^\[NextionDriver\]/,/^\[/s/^DataFilesPath=//p' "$CONFIG_FILE" | tail -1 | tr -d '\r ')
+    [[ -n "$dfp" ]] || dfp=/usr/local/etc/
+    up=$(printf '%s' "${dfp%/}" | sed -e 's#^/##' -e 's#[^/][^/]*#..#g')
+    idfile="$up/home/nextion-screen/user.csv"
+    echo "NextionDriver ID list: ${dfp%/}/$idfile"
+    set_nd DMRidFile "$idfile"
+    # used by NextionDriver only when the file is missing or over a month old
+    set_nd DMRidFileSrc https://database.radioid.net/static/user.csv
+    sudo mkdir -p /home/nextion-screen
+}
+set_nd() {
+    if sed -n '/^\[NextionDriver\]/,/^\[/p' "$CONFIG_FILE" | grep -q "^$1="; then
+        sudo sed -i "/^\[NextionDriver\]/,/^\[/s#^$1=.*#$1=$2#" "$CONFIG_FILE"
+    else
+        sudo sed -i "/^\[NextionDriver\]/a $1=$2" "$CONFIG_FILE"
+    fi
+}
+
 # Main execution
 main() {
     ensure_rw
@@ -145,9 +180,15 @@ main() {
         2) echo "Install - No Update"; install_nxd ;;
         3) echo "Continue after Reboot" ;;
         4) echo "Checking Installation"; prepare_dir_if_missing; sudo "$NEXTION_DIR/check_installation.sh"; sleep 7; exec "$0" ;;
-        5) sudo wget -O /usr/local/etc/stripped2.csv https://database.radioid.net/static/user.csv; exec "$0" ;;
+        5) # the ID list in /usr/local/etc and in /home/nextion-screen, as Pi-Star 5
+           sudo "$HOME_DIR/Scripts/getstripped.sh" || echo "The ID list was not updated (see above)"
+           sudo HostFilesUpdate.sh || true
+           exec "$0" ;;
         6) cleandriver; exec "$0" ;;
-        7) echo "Installing Screen Support Files"; sudo ./gitcopy2.sh; exec "$0" ;;
+        7) echo "Installing Screen Support Files"
+           MODEL=$(pick_screen) || true
+           [[ -n "$MODEL" ]] && { sudo "$HOME_DIR/Scripts/gitcopy.sh" "$MODEL" Upgrade FF || true; sleep 5; }
+           exec "$0" ;;
         8) echo "Quit"; exit 0 ;;
     esac
 
@@ -214,8 +255,8 @@ main() {
     ensure_rw
     [[ "$1" != "Bata" ]] && sudo sed -i -e '/DMRid/s/^#//g' \
                                     -e "/^\[/h;G;/NextionDriver/s/\(DMRidX1=\).*/\15/m;P;d" \
-                                    -e "/^\[/h;G;/NextionDriver/s/\(DMRidX2=\).*/\16/m;P;d" \
-                                    -e "/^\[/h;G;/NextionDriver/s/\(DMRidFile=\).*/\1stripped2.csv/m;P;d" "$CONFIG_FILE"
+                                    -e "/^\[/h;G;/NextionDriver/s/\(DMRidX2=\).*/\16/m;P;d" "$CONFIG_FILE"
+    [[ "$1" != "Bata" ]] && set_idfile
 
     if grep -q "SendUserDataMask" "$CONFIG_FILE"; then
         sudo sed -i "/^\[/h;G;/NextionDriver/s/\(SendUserDataMask=\).*/\10b01011111/m;P;d" "$CONFIG_FILE"
@@ -228,9 +269,15 @@ main() {
     echo "iptables -A OUTPUT -p tcp --dport 5040 -j ACCEPT" | sudo tee /root/ipv4.fw >/dev/null
     [[ -d "$TEMP_DIR" ]] && sudo rm -R "$TEMP_DIR"
 
-    if [[ ! -f /etc/cron.daily/getstripped ]]; then
+    # Nightly ID list (cron.daily, 03:16): a small job that runs the current
+    # Scripts/getstripped.sh; an old copy of getstripped.sh there is replaced.
+    if ! grep -q 'Scripts/getstripped.sh' /etc/cron.daily/getstripped 2>/dev/null; then
         echo "Setting up daily getstripped cron job"
-        sudo cp "$HOME_DIR/Scripts/getstripped.sh" /etc/cron.daily/getstripped
+        printf '%s\n' '#!/bin/sh' \
+            '# nightly ID list update: runs the current Scripts/getstripped.sh (set by IND.sh)' \
+            '[ -f /home/pi-star/Scripts/getstripped.sh ] && sh /home/pi-star/Scripts/getstripped.sh >/dev/null 2>&1' \
+            'exit 0' | sudo tee /etc/cron.daily/getstripped >/dev/null
+        sudo chmod 755 /etc/cron.daily/getstripped
     fi
 
     sudo pistar-firewall

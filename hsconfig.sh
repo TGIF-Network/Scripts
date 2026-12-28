@@ -2637,7 +2637,8 @@ fi
 
 #-------------
 if [ "$DMRidFile" != "$nd6" ]; then
-        sudo sed -i '/^\[/h;G;/NextionDriver]/s/\(DMRidFile=\).*/\1'"$DMRidFile"'/m;P;d' /etc/mmdvmhost
+        # '#' as separator: the value can be a path (../../../home/nextion-screen/user.csv)
+        sudo sed -i '/^\[/h;G;/NextionDriver]/s#\(DMRidFile=\).*#\1'"$DMRidFile"'#m;P;d' /etc/mmdvmhost
 fi
 if [ "DMRidDelimiter" != "$nd7" ]; then
         sudo sed -i '/^\[/h;G;/NextionDriver]/s/\(DMRidDelimiter=\).*/\1'"$DMRidDelimiter"'/m;P;d' /etc/mmdvmhost

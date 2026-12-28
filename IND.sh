@@ -4,6 +4,12 @@
 #  Installing the Nextion Driver 			   #
 #							   #
 #  VE3RD                                      2020/10/04   #
+#  VE3RD  ID list as getstripped.sh: /usr/local/etc and    #
+#         /home/nextion-screen/user.csv (as Pi-Star 5);    #
+#         cron.daily runs Scripts/getstripped.sh, not an   #
+#         old copy                            2026-12-28   #
+#  VE3RD  option 7: screen files with gitcopy.sh           #
+#         (was gitcopy2.sh)                   2026-12-28   #
 ############################################################
 set -o errexit
 set -o pipefail
@@ -191,8 +197,9 @@ case $CHOICE in
 		sudo ./IND.sh
 	   ;;
 	5)
-		sudo wget https://database.radioid.net/static/user.csv  --output-document=/usr/local/etc/stripped2.csv
-		Hostfilesupdate.sh
+		# the ID list in /usr/local/etc and in /home/nextion-screen, as Pi-Star 5
+		sudo /home/pi-star/Scripts/getstripped.sh || echo "The ID list was not updated (see above)"
+		sudo HostFilesUpdate.sh || true
 		sudo ./IND.sh
 	   ;;
 	6)
@@ -202,8 +209,18 @@ case $CHOICE in
 	   ;;
 	7)
             	echo "This function will install the Nextion Screen Support Files"
-		sudo ./gitcopy2.sh
-		sudo ./IND.sh 
+		MODEL=$(dialog --clear --backtitle "$BACKTITLE" --title "Screen" \
+			--menu "Which screen is connected?" 12 60 3 \
+			NX4832K035 "3.5 inch" \
+			NX8048P070 "7 inch P (Intelligent)" \
+			NX8048K070 "7 inch K (Enhanced)" \
+			2>&1 >/dev/tty) || MODEL=""
+		clear
+		if [ -n "$MODEL" ]; then
+			sudo /home/pi-star/Scripts/gitcopy.sh "$MODEL" Upgrade FF || true
+			sleep 5
+		fi
+		sudo ./IND.sh
 	   ;;
 	8)   echo " You Chose to Quit"
 		exit
@@ -350,7 +367,26 @@ if [ "$1" != "Bata" ]; then
 	sudo sed -i '/^\[/h;G;/NextionDriver/s/\(DMRidX1=\).*/\15/m;P;d'  /etc/mmdvmhost
 	sudo sed -i '/^\[/h;G;/NextionDriver/s/\(DMRidX2=\).*/\16/m;P;d'  /etc/mmdvmhost
 
-                sudo sed -i '/^\[/h;G;/NextionDriver/s/\(^DMRidFile=\).*/\1stripped2.csv/m;P;d' /etc/mmdvmhost
+	# The ID list: /home/nextion-screen/user.csv, the same file as on Pi-Star 5
+	# (getstripped.sh keeps it). NextionDriver always reads DataFilesPath + DMRidFile,
+	# so DMRidFile is the way from DataFilesPath to it: /usr/local/etc/ gives
+	# ../../../home/nextion-screen/user.csv. DataFilesPath stays (the TFT is flashed from there).
+	dfp=$(sed -n '/^\[NextionDriver\]/,/^\[/s/^DataFilesPath=//p' /etc/mmdvmhost | tail -1 | tr -d '\r ')
+	[ -n "$dfp" ] || dfp=/usr/local/etc/
+	up=$(printf '%s' "${dfp%/}" | sed -e 's#^/##' -e 's#[^/][^/]*#..#g')
+	idfile="$up/home/nextion-screen/user.csv"
+	echo "NextionDriver ID list: ${dfp%/}/$idfile"
+	setnd() {
+		if sed -n '/^\[NextionDriver\]/,/^\[/p' /etc/mmdvmhost | grep -q "^$1="; then
+			sudo sed -i "/^\[NextionDriver\]/,/^\[/s#^$1=.*#$1=$2#" /etc/mmdvmhost
+		else
+			sudo sed -i "/^\[NextionDriver\]/a $1=$2" /etc/mmdvmhost
+		fi
+	}
+	setnd DMRidFile "$idfile"
+	# used by NextionDriver only when the file is missing or over a month old
+	setnd DMRidFileSrc https://database.radioid.net/static/user.csv
+	sudo mkdir -p /home/nextion-screen
 
 fi
 	#Set UserDataMask Fields if not already there.
@@ -375,12 +411,19 @@ fi
 
 echo -e '\e[1;33m'
 echo ""
-	if [ ! -f /etc/cron.daily/getstripped ]; then
-		echo "setting getstripped to run in daily crontab"
-		sudo cp /home/pi-star/Scripts/getstripped.sh /etc/cron.daily/getstripped
-	else
+	# Nightly ID list (cron.daily, 03:16): a small job that runs the current
+	# Scripts/getstripped.sh, so a Scripts update also updates the nightly job.
+	# An old copy of getstripped.sh put there before is replaced.
+	if grep -q 'Scripts/getstripped.sh' /etc/cron.daily/getstripped 2>/dev/null; then
 		echo "getstripped found in /etc/cron.daily/"
 		echo "No Action Required!"
+	else
+		echo "setting getstripped to run in daily crontab"
+		printf '%s\n' '#!/bin/sh' \
+			'# nightly ID list update: runs the current Scripts/getstripped.sh (set by IND.sh)' \
+			'[ -f /home/pi-star/Scripts/getstripped.sh ] && sh /home/pi-star/Scripts/getstripped.sh >/dev/null 2>&1' \
+			'exit 0' | sudo tee /etc/cron.daily/getstripped >/dev/null
+		sudo chmod 755 /etc/cron.daily/getstripped
 	fi
 
 echo ""
