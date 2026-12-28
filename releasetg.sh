@@ -26,22 +26,22 @@ Net4=$(sed -nr "/^\[DMR Network 4\]/ { :l /^Name[ ]*=/ { s/.*=[ ]*//; p; q;}; n;
 Net5=$(sed -nr "/^\[DMR Network 5\]/ { :l /^Name[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 Net6=$(sed -nr "/^\[DMR Network 6\]/ { :l /^Name[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 
-if [ Net1 = "TGIF_Network" ]; then
+if [ "$Net1" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 1\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
-if [ Net2 = "TGIF_Network" ]; then
+if [ "$Net2" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 2\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
-if [ Net3 = "TGIF_Network" ]; then
+if [ "$Net3" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 3\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
-if [ Net4 = "TGIF_Network" ]; then
+if [ "$Net4" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 4\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
-if [ Net5 = "TGIF_Network" ]; then
+if [ "$Net5" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 5\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
-if [ Net6 = "TGIF_Network" ]; then
+if [ "$Net6" = "TGIF_Network" ]; then
  ID=$(sed -nr "/^\[DMR Network 6\]/ { :l /^Id[ ]*=/ { s/.*=[ ]*//; p; q;}; n; b l;}" /etc/dmrgateway)
 fi
 }

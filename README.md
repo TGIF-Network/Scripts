@@ -1,136 +1,160 @@
-# Scripts-TGIF — Pi-Star / TGIF Network Utility Scripts
+# Scripts — TGIF Network tools for Pi-Star hotspots
 
-A collection of Bash (and one Python) scripts for managing Pi-Star hotspots
-connected to the TGIF DMR network, specifically supporting Nextion touchscreen
-displays and associated configuration tasks.
+Scripts for Pi-Star hotspots on the TGIF DMR network, mostly for the
+TGIF Nextion touch screens. They live in `/home/pi-star/Scripts`.
 
-All scripts are designed to run on a Pi-Star image (Raspberry Pi or ODROID).
-Pi-Star mounts the filesystem read-only by default; these scripts use
-`sudo mount -o remount,rw /` as needed before writing any files.
+**Where each one runs** (the "Runs on" column):
 
----
+- **4 + 5**: the same file works on Pi-Star 4 (Raspberry Pi OS) and Pi-Star 5 (Alpine / BusyBox).
+- **4**: Pi-Star 3/4 only (bash, systemd, `/etc/mmdvmhost` as a file).
+- **5**: Pi-Star 5 only.
 
-## Nextion Screen — File Download
+On Pi-Star 4 the card is read-only, so the scripts make it writable
+(`sudo mount -o remount,rw /`) before they change anything.
 
-These scripts pull TFT firmware and support files from the TGIF-Network GitHub
-repositories and install them into the correct Pi-Star directories, ready for
-flashing.
-
-| Script | Description |
-|--------|-------------|
-| `gitcopy.sh` | **Primary / current version.** Downloads the correct screen package from TGIF-Network GitHub based on model and variant. Supports NX3224K024, NX4832K035 (KDO / KDO-Beta / KDO-RD), NX8048K070, and NX8048P070. Accepts model, variant, and verbosity flags. Logs to `/home/pi-star/gc.log`. |
-| `gitcopy9.sh` | Expanded refactor of `gitcopy.sh` adding support for NX4832K025. Uses helper functions for cloning, rsyncing support files, and copying `.ini` config files. |
-| `gitcopygrok.sh` | AI-assisted refactor of the gitcopy family; functionally similar to `gitcopy9.sh`. |
-| `gitcopy2.sh` | Older interactive version. Presents a `dialog` menu to pick a 2.4" or 3.5" EA7KDO screen, then clones and installs the package. Also runs `NextionDriver4M17.sh`. |
-| `gitcopy3.sh` | Extended interactive version. Adds VE3ZRD screen variants (3.5", 3.2", 2.4") alongside EA7KDO choices. |
-| `gitcopyall.sh` | Downloads all supported TGIF-Network screen packages at once. |
-| `gitzrd.sh` | Downloads VE3ZRD-branded screen packages (NX4832K035-ZRD, NX4024K032-ZRD, NX3224K024-ZRD) from TGIF-Network GitHub by passing the screen model as `$1`. |
-| `gitcopy-orig.sh` | Original/baseline version of the gitcopy scripts; preserved for reference. |
-| `gitcopytest.sh` | Test/development version; do not use in production. |
+**Keeping Scripts up to date:** `sudo /home/pi-star/Scripts/update.sh` installs
+the newest release (tag). `gitcopy.sh` also does this before it installs a
+screen package.
 
 ---
 
-## Nextion Screen — Flashing
+## Start here
 
-| Script / File | Description |
-|---------------|-------------|
-| `flash.sh` | **Current flash utility.** Interactive `dialog` menu that scans `/usr/local/etc/` for `.tft` files, lets you select one, stops required services (pistar-watchdog, mmdvmhost, nextiondriver), and calls `nextion.py` via Python 3 to flash the screen. Reboots when done. |
-| `flash-bak.sh` | Backup / older version of `flash.sh`. Uses Python 2 instead of Python 3. Limited to two screen file choices. |
-| `nextion.py` | Python 2 serial utility (by Alex Koren, GPL). Negotiates baud rate with the Nextion screen over serial, then transfers the `.tft` binary. Called by `flash.sh` / `flash-bak.sh`. Requires `python-serial`. |
-
----
-
-## Nextion Driver — Installation & Maintenance
-
-| Script | Description |
-|--------|-------------|
-| `IND.sh` | **Nextion Driver Installation Utility.** Main interactive installer. Menu options: Pi-Star update + install, install only, continue after reboot, check installation, update `stripped.csv`, remove driver config, and download screen support files. Configures port (USB or GPIO), temperature units, DMRid fields, and firewall rule. |
-| `INDGrok.sh` | Refactored version of `IND.sh` with cleaner function structure. Functionally equivalent. |
-| `installND127.sh` | Installs the pre-compiled `NextionDriver` v1.27 binary (included in this repo as `NextionDriver`) directly into `/usr/local/bin/`, replacing the running version. |
-| `updatend.sh` | Builds NextionDriver from source: clones the ON7LDS/NextionDriver repository, compiles it with `make`, and installs the resulting binary. |
-| `nfudt.sh` | Updates the Nextion support files in place: runs `git pull` in `/home/pi-star/Nextion_Temp`, then rsyncs changes to `/usr/local/etc/Nextion_Support`. |
-| `nslog.sh` | Sets the NextionDriver `LogLevel` in `/etc/mmdvmhost`. Accepts `2` (normal) or `4` (debug) as the argument. |
-| `NextionDriver` | Pre-compiled NextionDriver v1.27 binary (patched). Used by `installND127.sh`. |
+| Script | Runs on | What it does |
+|--------|---------|--------------|
+| `tgif-install.sh` | 4 + 5 | **One-line installer for a new or old hotspot.** Brings Scripts to the newest release. On Pi-Star 5 it can install the NetLock gateway (optional, asks y/n) and WB3IHY's screen support. Installs WB3IHY's screen loader and tests the screen (changes nothing). Installs the newest screen package, then asks "Load it now? (y/n)". It stops at the first step that fails and says why. Default model NX4832K035 (3.5"); give `NX8048P070`, `NX8048K070` (7") or `NX3224K024` (2.4", Pi-Star 4 only) for the others. Command: `cd /tmp && wget -q https://raw.githubusercontent.com/TGIF-Network/Scripts/main/tgif-install.sh && sudo sh tgif-install.sh` |
+| `update.sh` | 4 + 5 | Brings `/home/pi-star/Scripts` to the newest Scripts release (tag), then refreshes the ID list (`getstripped.sh`). `update.sh Main` = newest untagged work (testing only). If anything in Scripts was changed by hand it stops and changes nothing. |
+| `install-screen.sh` | 5 | Downloads WB3IHY's current `netlock-setup.sh` and runs its `screen` task (screen support for Pi-Star 5). `sudo sh install-screen.sh` |
 
 ---
 
-## Host File & Network Management
+## Screen package download
 
-| Script | Description |
-|--------|-------------|
-| `prime.sh` | Installs a TGIF Network "Secured" entry into `/root/DMR_Hosts.txt` using a 16-character security password supplied on the command line or read from `/home/pi-star/Prime.txt`. Runs `HostFilesUpdate.sh` afterward. |
-| `mnet.sh` | Installs an MNet_Network entry into `/root/DMR_Hosts.txt` using a 15-character password from the command line or `/home/pi-star/MNet.txt`. Runs `HostFilesUpdate.sh` afterward. |
-| `mnetcom.sh` | Updates `/etc/DMR_Hosts.txt` to replace the old MNet hostname (`mnet.hopto.org`) with the current one (`mnetdmr.com`). Creates a `.bak` backup of the file. |
-| `p25mnet.sh` | Adds MNet P25 talk group entries (TG 10210, TG 10211) to `/root/P25Hosts.txt` if they are not already present. Runs `HostFilesUpdate.sh`. |
-| `nss.sh` | Interactive DMR hosts editor. Prompts for a server hostname, searches both the main and custom `DMR_Hosts.txt` files, and presents an editable form to add or update the entry. **Obsolete.** |
-| `nss2.sh` | Same as `nss.sh` but pre-populated for the `prime.tgif.network` entry specifically. **Obsolete.** |
-| `uhf.sh` | Calls `HostFilesUpdate.sh` to refresh all Pi-Star host files. Quick utility when a manual host file update is needed. |
-| `releasetg.sh` | Sends a curl request to the TGIF API to release the current talk group and switch to TG4000 (unlink). Reads the user's DMR ID from `/etc/mmdvmhost` or `/etc/dmrgateway` to build the API URL. |
-| `nss.info` | Help/instruction text displayed by `nss.sh` before the editor opens. |
-| `nss2.info` | Help/instruction text displayed by `nss2.sh`. |
-
----
-
-## User Database
-
-| Script / File | Description |
-|---------------|-------------|
-| `getstripped.sh` | Downloads the RadioID user database (`user.csv`) from `database.radioid.net` and saves it as `/usr/local/etc/stripped.csv`. Applies country/state name abbreviations (e.g. "United States" → "USA", "North Carolina" → "NC"). Also copies the file to `users.csv` and `stripped2.csv`. |
-| `getuserinfo.sh` | Looks up a callsign or DMR ID in `stripped.csv` / `stripped2.csv` and returns selected fields. Pass the call as `$1` and a field code as `$2` (e.g. `3` = first name, `567` = city/state/country). Used by other scripts. |
-| `queryradioid.sh` | Queries the RadioID.net REST API for a single callsign and outputs a CSV row (radio_id, callsign, name, city, state, country, last-heard info). Pure bash — no `jq` dependency. |
-| `convert_long.sh` | Reads `stripped.csv` line by line, looks up full country names against `country.csv`, and replaces them with short codes in place. |
-| `2getstripped.sh` | Test/experimental version of `getstripped.sh`. **Do not use.** |
-| `stripped2.csv` | Supplemental user database pre-filled with YSF user entries. |
-| `user.csv` | User database file; NextionDriver v1.27+ uses this as its default lookup file. |
-| `country.csv` | Mapping table of full country names to 2–3 letter abbreviations; used by `convert_long.sh`. |
-| `groups.txt` | DMR talk group definitions list. |
+| Script | Runs on | What it does |
+|--------|---------|--------------|
+| `gitcopy.sh` | 4 + 5 | **The current one; the screen's Git Copy button runs it.** Downloads the screen package from TGIF-Network on GitHub and installs it in `/home/pi-star/TGIFSpot`. The old one is kept as `TGIFSpot.prev`. Your profiles, passwords and `ColorThemes.ini` are always kept. The release tag goes in `TGIFSpot/tag.txt`. Models: NX4832K035 (3.5"), NX8048P070 / NX8048K070 (7"), NX3224K024 (2.4"). The 2.4" keeps its original layout in `/usr/local/etc/Nextion_Support` and runs on Pi-Star 4 only. On Pi-Star 4 the TFT is also copied to NextionDriver's folder (`/usr/local/etc`) for the Flash button. Brings Scripts up to date first. Log: `/home/pi-star/gc.log`. Example: `gitcopy.sh NX4832K035 Upgrade` (newest release); add `FF` to see progress. |
+| `copydata.sh` | 4 | Copies `ColorThemes.ini`, `profiles.ini` or `wifiprofiles.ini` from `Nextion_Temp` to `/etc`. `copydata.sh Colors`, `Profiles` or `WiFi`. Old layout. |
+| `nfudt.sh` | 4 | Old layout: `git pull` in `Nextion_Temp`, then copies it into `/usr/local/etc/Nextion_Support`. |
+| `gitcopy-orig.sh` | 4 | The 2021 gitcopy (KF6S/VE3RD), kept for reference. |
+| `gitcopy2.sh`, `gitcopy3.sh` | 4 | Older menu versions (EA7KDO / VE3ZRD 2.4" and 3.5"). `gitcopy3.sh` starts `gitcopy2.sh` as root. |
+| `gitcopy9.sh`, `gitcopygrok.sh` | 4 | Trial rewrites of gitcopy (old `/usr/local/etc` layout). Not used. |
+| `gitcopyps5.sh` | 5 | The first Pi-Star 5 gitcopy. Replaced by `gitcopy.sh`. |
+| `gitcopytest.sh` | 4 | Downloads the NX4832K035-KDO-Test package. Testing only. |
+| `gitzrd.sh` | 4 | Downloads the VE3ZRD packages (NX4832K035-ZRD, NX4024K032-ZRD). |
 
 ---
 
-## Pi-Star Configuration
+## Loading (flashing) the screen
 
-| Script | Description |
-|--------|-------------|
-| `modes.sh` | Interactive checklist (`dialog`) to enable or disable any combination of D-Star, DMR, YSF, NXDN, and P25 in `/etc/mmdvmhost`. Displays current state as ON/OFF for each mode. |
-| `hsconfig.sh` | Comprehensive MMDVMHost configurator. Provides interactive `dialog` menus to view and edit modes, DMRGateway network sections (up to 6 networks), RF/net timers, display type, running services, and log file viewer. |
-| `lookup.sh` | Sets the user lookup service in `/etc/pistar-css.ini` to either `QRZ` or `RadioID`. Pass `Q` (or nothing) for QRZ, `R` for RadioID. |
-| `getversions.sh` | Displays the Pi-Star version string from `/etc/pistar-release`. |
-| `restartMMDVM.sh` | Restarts `mmdvmhost.service`. |
-| `netlog.sh` | Real-time DMR net logging tool. Tails the MMDVM log, identifies new calls vs. duplicates, looks up caller info from `stripped.csv`, tracks the net controller, and writes a timestamped log to `/home/pi-star/netlog.log`. Run with `netlog.sh [NetControlCall] [NEW] [NODUPES]`. |
-| `update.sh` | Pulls the latest scripts from the git repository and runs `getstripped.sh` to refresh the user database. |
+| Script / file | Runs on | What it does |
+|---------------|---------|--------------|
+| `flash5.sh` | 4 + 5 | **Fast load with no questions; the screen's Flash button runs it.** Finds the screen's TFT (`TGIFSpot/NX4832K035.tft`, `NX8048P070.tft`, `NX8048K070.tft`, or the 2.4" `/usr/local/etc/NX3224K024.tft`). Loads it with WB3IHY's `nxflash` loader (`/home/pi-star/nxflash`), running on its own so it can stop the program that started it. The hotspot restarts when the load worked. Log: `/tmp/flash5.log`. |
+| `flash5b.sh` | 4 + 5 | The same fast loader from the command line. It lists every TFT it finds, newest first (1 = the screen's own), then asks y/n. `sudo sh flash5b.sh` or `sudo sh flash5b.sh FILE.tft` |
+| `flash.sh` | 4 | The old slow loader (Python 3, `nextion.py`). Menu of the TFTs in `/usr/local/etc`; stops the services, loads, reboots. |
+| `flash-bak.sh` | 4 | Older `flash.sh` (Python 2). |
+| `flashP5.sh` | 5 | Slow loader for Pi-Star 5 (`nextionP5.py`). Menu of the TFTs in TGIFSpot. |
+| `flashnextion.sh` | 5 | Same as `flashP5.sh`, using `TGIFSpot/nextion.py`. |
+| `nextion.py` | 4 + 5 | The Python TFT uploader (Alex Koren, Python 3 by MW0MWZ, GPL). |
+| `nextionP5.py` | 5 | `nextion.py` with a longer wait and 512-byte writes, for Pi-Star 5's serial port. |
 
----
-
-## WiFi Management
-
-| Script | Description |
-|--------|-------------|
-| `wifi.sh` | Interactive WiFi utility. Scans for SSIDs using `iwlist`, shows a `dialog` radio-button list, prompts for a password, and connects via `nmcli`. Also supports shortcut arguments `Home` and `Phone` to connect to pre-defined networks. |
-| `startwifi.sh` | Simple one-liner template to connect to a specified SSID/password via `nmcli`. Edit the `ssid` and `pwd` variables before use. |
-| `createwpasupplicant.sh` | Prompts for an SSID and password, then creates a `wpa_supplicant.conf` file in `/home/pi-star/`. Run with the `install` argument to copy it to `/etc/wpa_supplicant/`. Must be run as root. |
+Fast loading needs WB3IHY's loader, installed once with
+`sudo sh netlock-setup.sh screen-load` (`tgif-install.sh` does this for you).
 
 ---
 
-## Security & Firewall
+## Screen tools
 
-| Script | Description |
-|--------|-------------|
-| `setfw.sh` | Adds an `iptables` rule to allow outbound TCP port 5040 (required for the NextionDriver to communicate with the TGIF network) and runs `pistar-firewall` to apply rules. |
-| `encodepw.sh` | Prompts for the Pi-Star password, Base64-encodes it, and writes the encoded string to `/etc/pspass` for later use by other utilities. |
-
----
-
-## P25 Reflector
-
-| Script / File | Description |
-|---------------|-------------|
-| `P25R-Install.sh` | Clones the `g4klx/P25Clients` repository, compiles `P25Reflector`, installs the binary to `/usr/local/bin`, copies the `.ini` config to `/etc/`, and adds an auto-start entry to `/etc/rc.local`. |
-| `p25reflector.service` | Startup/stop/restart/status wrapper script for the P25Reflector daemon. Installed to `/usr/local/sbin/`. |
+| Script | Runs on | What it does |
+|--------|---------|--------------|
+| `nxinfo.sh` | 4 + 5 | Asks the screen what it is and reports it: model, firmware, serial number, flash size, speed. `-f` = full report with all its settings, `-y` = no question first. Read-only: it changes nothing in the screen. Pi-Star 4: the radio is off for about half a minute. Pi-Star 5: the radio stays on. Report also in `/tmp/nxinfo.txt`. `sudo sh nxinfo.sh -f` |
+| `nxbaud.sh` | 4 + 5 | Shows or sets the screen's serial speed. `sudo sh nxbaud.sh` (menu), `... show`, `... set 115200`. The program using the screen is paused during the test. |
+| `nxsend.sh` | 4 + 5 | Sends a value to the screen, reads one back, or sends a raw command. Examples: `nxsend.sh -p MMDVM t5 "40.0F"`, `nxsend.sh -q -p MMDVM t448` (read), `nxsend.sh -g Info` (change page), `nxsend.sh -r 'dim=60'`. `-n` = number field, `-c S0` = press a component. Needs root or the dialout group. |
+| `nslog.sh` | 4 | Sets NextionDriver's log level: `nslog.sh 2` (normal) or `nslog.sh 4` (debug). |
 
 ---
 
-## Pi-Star Dashboard Fix
+## NextionDriver (Pi-Star 3/4)
 
-| File | Description |
-|------|-------------|
-| `functions.php` | PHP patch for the Pi-Star web dashboard that corrects the "Not Linked" display issue on P25. Drop this file into the appropriate Pi-Star web directory to apply the fix. |
+| Script / file | Runs on | What it does |
+|---------------|---------|--------------|
+| `IND.sh` | 4 | **NextionDriver installer (menu).** Can update Pi-Star first and continue after the reboot, or install without the update. Sets the port (USB or GPIO pins), temperature unit (F or C) and the firewall rule, and installs the ID list. Option 7 downloads the screen files with `gitcopy.sh`. |
+| `INDGrok.sh` | 4 | A tidier rewrite of `IND.sh`, doing the same job. |
+| `installND127.sh` | 4 | Puts the included `NextionDriver` (1.27, patched) into `/usr/local/bin` and restarts it. |
+| `NextionDriver` | 4 | NextionDriver 1.27 program (ARM), used by `installND127.sh`. |
+| `updatend.sh` | 4 | Builds NextionDriver from ON7LDS's source on GitHub, installs it and shows the new version. With any argument the build runs quietly. |
+| `setfw.sh` | 4 | Firewall rule that lets the hotspot reach TCP port 5040 (the TGIF API), then runs `pistar-firewall`. |
+
+---
+
+## DMR ID list
+
+| Script / file | Runs on | What it does |
+|---------------|---------|--------------|
+| `getstripped.sh` | 4 + 5 | Downloads the RadioID user list. Pi-Star 4: saves `/usr/local/etc/stripped.csv`, makes `stripped2.csv` with short names (United States → USA, Canada → Can, Australia → Aus) and copies it to `/home/nextion-screen/user.csv` (the same place as Pi-Star 5). Sets the nightly job to run this script. The download is checked before anything is replaced. Pi-Star 5: nothing to do, nextion-screen keeps the list. |
+| `queryradioid.sh` | 4 + 5 | Looks up one call sign on RadioID.net and prints it as CSV. `queryradioid.sh VE3RD` |
+| `user.csv` | — | A copy of the RadioID user list (NextionDriver 1.27 reads this name). |
+| `stripped2.csv`, `DMRIds.dat` | — | The same list in the shortened form (the two files are identical). |
+| `country.csv` | — | Country names with their 2- and 3-letter codes. |
+| `groups.txt` | — | TGIF talk group numbers and names (JSON). |
+
+---
+
+## DMR networks and host files (Pi-Star 3/4)
+
+| Script / file | Runs on | What it does |
+|---------------|---------|--------------|
+| `releasetg.sh` | 4 | Drops the current TGIF talk group (links to TG 4000) through the TGIF API. Finds your DMR ID in `/etc/mmdvmhost`, or in `/etc/dmrgateway` when DMRGateway is used. `releasetg.sh [slot]`; default slot 2. |
+| `prime.sh` | 4 | Adds the TGIF Prime server to `/root/DMR_Hosts.txt`, using the 16-character security password given on the command line or found in `/home/pi-star/Prime.txt`, then updates the host files. |
+| `mnet.sh` | 4 | The same for MNet_Network (`mnetdmr.com`, 15-character password or `/home/pi-star/MNet.txt`). |
+| `mnetcom.sh` | 4 | Changes the old MNet address `mnet.hopto.org` to `mnetdmr.com` in `/etc/DMR_Hosts.txt` (keeps a `.bak`). |
+| `p25mnet.sh` | 4 | Adds the MNet P25 talk groups 10210 and 10211 to `/root/P25Hosts.txt`, then updates the host files. |
+| `nss.sh`, `nss2.sh` | 4 | Old menu editors for a DMR host entry (`nss2.sh` looks for `prime`). Help text in `nss.info` / `nss2.info`. Obsolete. |
+| `uhf.sh` | 4 | Runs Pi-Star's host file update (`HostFilesUpdate.sh`). |
+| `netlock-setup.sh` | 5 | A copy of WB3IHY's DMRGateway-RD-NetLock setup (menu or a task name: `install`, `settings`, `rebuild`, `reinstall`, `restore`, `screen`, `screen-load`, `screen-probe`). Never asks for or changes passwords. `tgif-install.sh` and `install-screen.sh` download the current copy. |
+
+---
+
+## Pi-Star settings
+
+| Script | Runs on | What it does |
+|--------|---------|--------------|
+| `hsconfig.sh` | 4 | Big menu to view and edit MMDVMHost: modes, DMR master servers, DMRGateway networks, timers, running services, log files. |
+| `modes.sh` | 4 | Tick list to turn D-Star, DMR, YSF, NXDN and P25 on or off in `/etc/mmdvmhost`. |
+| `lookup.sh` | 4 | Sets the dashboard call sign lookup: `lookup.sh Q` (QRZ, default) or `lookup.sh R` (RadioID). |
+| `restartMMDVM.sh` | 4 + 5 | Pi-Star 4: restarts MMDVMHost. Pi-Star 5: does nothing (MMDVM-Host is run by pistar-mcp) and says so. |
+| `getversions.sh` | 4 | Shows the Pi-Star version (`/etc/pistar-release`). |
+| `encodepw.sh` | 4 + 5 | Stores the Pi-Star password (Base64; encoded, not encrypted) in `TGIFSpot/profiles/pspass`, root only, for the screen scripts that need it. |
+
+---
+
+## WiFi
+
+| Script | Runs on | What it does |
+|--------|---------|--------------|
+| `wifi.sh` | 4 | Scans for WiFi networks, lets you pick one, asks for the password, connects with `nmcli`. `wifi.sh Home` / `wifi.sh Phone` connect to two preset networks. |
+| `createwpasupplicant.sh` | 4 | Asks for an SSID and password and writes `/home/pi-star/wpa_supplicant.conf`. Add `install` to copy it to `/etc/wpa_supplicant/`. Run with sudo. |
+| `startwifi.sh` | 4 | Template: put your SSID and password in it, then it connects with `nmcli`. |
+
+---
+
+## P25 reflector
+
+| Script / file | Runs on | What it does |
+|---------------|---------|--------------|
+| `P25R-Install.sh` | 4 | Downloads g4klx's P25Clients, builds P25Reflector, installs it with its `.ini`. |
+| `p25reflector.service` | 4 | Start / stop / restart / status script for P25Reflector. |
+
+---
+
+## Dashboard
+
+| File | What it is |
+|------|------------|
+| `functions.php` | A patched Pi-Star 4 dashboard `functions.php` (fixes the P25 "Not Linked" display). Copy it over the dashboard's own file. |
+
+---
+
+## Backups and leftovers
+
+These are old copies kept for reference. Nothing runs them:
+`*.bak-YYYYMMDD`, `*.save` (`getversions.sh.save`, `gitcopyps5.sh.save`) and `0` (an empty file).
