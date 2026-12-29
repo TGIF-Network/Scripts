@@ -58,7 +58,12 @@ screen package.
 | `nextionP5.py` | 5 | `nextion.py` with a longer wait and 512-byte writes, for Pi-Star 5's serial port. |
 
 Fast loading needs WB3IHY's loader, installed once with
-`sudo sh netlock-setup.sh screen-load` (`tgif-install.sh` does this for you).
+`sudo sh /home/pi-star/netlock-setup.sh screen-load` (`tgif-install.sh` does this for you).
+
+WB3IHY's `netlock-setup.sh` (NetLock gateway and screen support) is not kept in
+Scripts. `tgif-install.sh` and `install-screen.sh` download his current copy
+to `/home/pi-star/netlock-setup.sh` each time:
+https://github.com/WB3IHY/DMRGateway-RD-NetLock
 
 ---
 
@@ -110,7 +115,6 @@ Fast loading needs WB3IHY's loader, installed once with
 | `p25mnet.sh` | 4 | Adds the MNet P25 talk groups 10210 and 10211 to `/root/P25Hosts.txt`, then updates the host files. |
 | `nss.sh`, `nss2.sh` | 4 | Old menu editors for a DMR host entry (`nss2.sh` looks for `prime`). Help text in `nss.info` / `nss2.info`. Obsolete. |
 | `uhf.sh` | 4 | Runs Pi-Star's host file update (`HostFilesUpdate.sh`). |
-| `netlock-setup.sh` | 5 | A copy of WB3IHY's DMRGateway-RD-NetLock setup (menu or a task name: `install`, `settings`, `rebuild`, `reinstall`, `restore`, `screen`, `screen-load`, `screen-probe`). Never asks for or changes passwords. `tgif-install.sh` and `install-screen.sh` download the current copy. |
 
 ---
 
