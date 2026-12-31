@@ -84,8 +84,6 @@ https://github.com/WB3IHY/DMRGateway-RD-NetLock
 |---------------|---------|--------------|
 | `IND.sh` | 4 | **NextionDriver installer (menu).** Can update Pi-Star first and continue after the reboot, or install without the update. Sets the port (USB or GPIO pins), temperature unit (F or C) and the firewall rule, and installs the ID list. Option 7 downloads the screen files with `gitcopy.sh`. |
 | `INDGrok.sh` | 4 | A tidier rewrite of `IND.sh`, doing the same job. |
-| `installND127.sh` | 4 | Puts the included `NextionDriver` (1.27, patched) into `/usr/local/bin` and restarts it. |
-| `NextionDriver` | 4 | NextionDriver 1.27 program (ARM), used by `installND127.sh`. |
 | `updatend.sh` | 4 | Builds NextionDriver from ON7LDS's source on GitHub, installs it and shows the new version. With any argument the build runs quietly. |
 | `setfw.sh` | 4 | Firewall rule that lets the hotspot reach TCP port 5040 (the TGIF API), then runs `pistar-firewall`. |
 
@@ -97,7 +95,7 @@ https://github.com/WB3IHY/DMRGateway-RD-NetLock
 |---------------|---------|--------------|
 | `getstripped.sh` | 4 + 5 | Downloads the RadioID user list. Pi-Star 4: saves `/usr/local/etc/stripped.csv`, makes `stripped2.csv` with short names (United States → USA, Canada → Can, Australia → Aus) and copies it to `/home/nextion-screen/user.csv` (the same place as Pi-Star 5). Sets the nightly job to run this script. The download is checked before anything is replaced. Pi-Star 5: nothing to do, nextion-screen keeps the list. |
 | `queryradioid.sh` | 4 + 5 | Looks up one call sign on RadioID.net and prints it as CSV. `queryradioid.sh VE3RD` |
-| `user.csv` | — | A copy of the RadioID user list (NextionDriver 1.27 reads this name). |
+| `user.csv` | — | A copy of the RadioID user list. |
 | `stripped2.csv`, `DMRIds.dat` | — | The same list in the shortened form (the two files are identical). |
 | `country.csv` | — | Country names with their 2- and 3-letter codes. |
 | `groups.txt` | — | TGIF talk group numbers and names (JSON). |

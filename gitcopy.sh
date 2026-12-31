@@ -54,6 +54,7 @@
 # VE3RD  Scripts behind the newest tag: updated first, then start again   2026-12-27
 # VE3RD  NX3224K024 (2.4"): newest tag of -RD into /usr/local/etc/Nextion_Support,
 #        original layout, Pi-Star 4 only   2026-12-28
+# VE3RD  no NextionDriver install any more (7" uses Pi-Star's own driver)   2026-12-30
 #######################################################################
 
 VALID_BASE_MODELS="NX3224K024 NX4832K035 NX8048K070 NX8048P070"
@@ -433,13 +434,6 @@ log "Installed in $SUPPORT_DIR, tag $tag (previous one: $PREV)"
 
 # Pi-Star 4: a copy of the TFT for NextionDriver (the Flash button)
 nd_tft "$SUPPORT_DIR/$TFT_FILE"
-
-# 7" screens: NextionDriver 1.27. Pi-Star 4 only (Pi-Star 5 has no NextionDriver)
-if [ "${BASE#NX8048}" != "$BASE" ] && [ -f /etc/mmdvmhost ] && [ -x /home/pi-star/Scripts/installND127.sh ]; then
-    log "Installing NextionDriver v1.27"
-    sudo /home/pi-star/Scripts/installND127.sh 2>/dev/null
-    [ -n "$FEEDBACK" ] && echo "Installed NextionDriver Version 1.27"
-fi
 
 # Pi-Star 4: MMDVMHost waits for NextionDriver at boot, else after the flash's
 # restart it can start first and miss the screen. Kept across reboots; output to the log.
